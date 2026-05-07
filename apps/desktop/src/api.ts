@@ -109,6 +109,14 @@ export type FileDiff = {
   isTooLarge: boolean;
 };
 
+export type FilePreview = {
+  path: string;
+  content: string;
+  tokenCount: number;
+  tokenLabel: string;
+  isTooLarge: boolean;
+};
+
 export type ReviewSettings = {
   diffIgnorePatterns: string[];
   projectIgnorePatterns: string[];
@@ -167,6 +175,10 @@ export function listProjectFiles(
 
 export function loadFileDiff(repoId: string, fileId: FileId) {
   return invoke<FileDiff>("load_file_diff", { repoId, fileId });
+}
+
+export function loadFilePreview(repoId: string, fileId: FileId) {
+  return invoke<FilePreview>("load_file_preview", { repoId, fileId });
 }
 
 export function updateSelection(repoId: string, op: SelectionOp) {

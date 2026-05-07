@@ -11,6 +11,8 @@ export type DesktopSettings = {
   recentRepos: string[];
   diffIgnorePatterns: PatternEntry[];
   projectIgnorePatterns: PatternEntry[];
+  lastInstruction: string;
+  sidebarWidthPx?: number;
 };
 
 const STORE_PATH = "ai-review-settings.json";
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   recentRepos: [],
   diffIgnorePatterns: DEFAULT_DIFF_IGNORE.map(toPatternEntry),
   projectIgnorePatterns: DEFAULT_PROJECT_IGNORE.map(toPatternEntry),
+  lastInstruction: "Review changes.",
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -100,6 +103,13 @@ export function normalizeSettings(input?: Partial<DesktopSettings> | null): Desk
       input?.projectIgnorePatterns,
       DEFAULT_SETTINGS.projectIgnorePatterns,
     ),
+    lastInstruction:
+      typeof input?.lastInstruction === "string"
+        ? input.lastInstruction
+        : DEFAULT_SETTINGS.lastInstruction,
+    ...(typeof input?.sidebarWidthPx === "number" && Number.isFinite(input.sidebarWidthPx)
+      ? { sidebarWidthPx: Math.round(input.sidebarWidthPx) }
+      : {}),
   };
 }
 

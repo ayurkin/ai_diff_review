@@ -1,7 +1,7 @@
 use review_core::{
     split_selected_paths, CommitPage, DiffSpec, DiffStore, DiffSummary, FileDiff, FileId,
-    GitClient, ProjectFile, RepoSnapshot, ReviewSettings, SelectionOp, SelectionSnapshot,
-    SelectionState,
+    FilePreview, GitClient, ProjectFile, RepoSnapshot, ReviewSettings, SelectionOp,
+    SelectionSnapshot, SelectionState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -199,6 +199,27 @@ fn load_file_diff(
 }
 
 #[tauri::command]
+fn load_file_preview(
+    repo_id: String,
+    file_id: FileId,
+    state: tauri::State<AppState>,
+) -> Result<FilePreview, String> {
+    let sessions = state.sessions.lock().map_err(lock_message)?;
+    let session = sessions
+        .get(&repo_id)
+        .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+    let file = session.diff_store.file_by_path(&file_id.path);
+    let resolved = session
+        .diff_store
+        .summary()
+        .map(|summary| &summary.resolved);
+    session
+        .git
+        .file_preview(resolved, file.as_ref(), &file_id)
+        .map_err(to_message)
+}
+
+#[tauri::command]
 fn update_selection(
     repo_id: String,
     op: SelectionOp,
@@ -296,6 +317,7 @@ pub fn run() {
             list_diff_files,
             list_project_files,
             load_file_diff,
+            load_file_preview,
             update_selection,
             selection_snapshot,
             build_review_context

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetContent,
@@ -46,19 +47,21 @@ export function SettingsSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="settings-content">
-          <PatternSection
-            title="Diff ignore patterns"
-            entries={draft.diffIgnorePatterns}
-            onChange={(entries) => setDraft({ ...draft, diffIgnorePatterns: entries })}
-          />
-          <Separator />
-          <PatternSection
-            title="Project ignore patterns"
-            entries={draft.projectIgnorePatterns}
-            onChange={(entries) => setDraft({ ...draft, projectIgnorePatterns: entries })}
-          />
-        </div>
+        <ScrollArea className="settings-scroll">
+          <div className="settings-content">
+            <PatternSection
+              title="Diff ignores"
+              entries={draft.diffIgnorePatterns}
+              onChange={(entries) => setDraft({ ...draft, diffIgnorePatterns: entries })}
+            />
+            <Separator />
+            <PatternSection
+              title="Project ignores"
+              entries={draft.projectIgnorePatterns}
+              onChange={(entries) => setDraft({ ...draft, projectIgnorePatterns: entries })}
+            />
+          </div>
+        </ScrollArea>
 
         <SheetFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -100,7 +103,12 @@ function PatternSection({ title, entries, onChange }: PatternSectionProps) {
 
   return (
     <section className="pattern-section">
-      <h3>{title}</h3>
+      <div className="pattern-section-head">
+        <h3>{title}</h3>
+        <span>
+          {entries.filter((entry) => entry.enabled).length}/{entries.length} active
+        </span>
+      </div>
       <div className="pattern-list">
         {entries.map((entry) => (
           <div className="pattern-row" key={entry.id}>
@@ -118,6 +126,7 @@ function PatternSection({ title, entries, onChange }: PatternSectionProps) {
               }
             />
             <Input
+              className="pattern-input"
               value={entry.pattern}
               onChange={(event) =>
                 onChange(
@@ -142,6 +151,7 @@ function PatternSection({ title, entries, onChange }: PatternSectionProps) {
       </div>
       <div className="add-pattern">
         <Input
+          className="pattern-input"
           value={newPattern}
           placeholder="Add pattern"
           onChange={(event) => setNewPattern(event.target.value)}

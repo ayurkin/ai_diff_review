@@ -11,18 +11,26 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   buildReviewContext,
   type CommitInfo,
   type DiffMode,
   type DiffSummary,
-  type FileChange,
   type FileId,
   type FileStatus,
   fileKey,
   type FileDiff,
+  type FilePreview,
   listCommits,
+  loadFilePreview,
   listProjectFiles,
   listRefs,
   loadFileDiff,
@@ -34,7 +42,7 @@ import {
   setDiffSpec,
   updateSelection,
 } from "@/api";
-import { DiffViewer } from "@/components/DiffViewer";
+import { DiffViewer, PreviewViewer } from "@/components/DiffViewer";
 import { FileTree } from "@/components/FileTree";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { Button } from "@/components/ui/button";
@@ -50,16 +58,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ToggleGroup,
@@ -89,9 +96,14 @@ import {
 } from "@/lib/settings";
 
 type TabKey = "diff" | "project" | "selected";
+type DetailTab = "diff" | "preview" | "prompt";
 type StatusFilter = "all" | FileStatus;
 
 const DEFAULT_INSTRUCTION = "Review changes.";
+const DEFAULT_SIDEBAR_RATIO = 0.36;
+const MIN_SIDEBAR_WIDTH = 300;
+const MIN_DETAIL_WIDTH = 420;
+const SPLIT_HANDLE_WIDTH = 6;
 const EMPTY_SELECTION: SelectionSnapshot = {
   selected: [],
   staleSelected: [],
@@ -100,6 +112,7 @@ const EMPTY_SELECTION: SelectionSnapshot = {
 
 export default function App() {
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [refs, setRefs] = useState<RefInfo[]>([]);
@@ -115,20 +128,68 @@ export default function App() {
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>([]);
   const [selection, setSelection] = useState<SelectionSnapshot>(EMPTY_SELECTION);
   const [activeTab, setActiveTab] = useState<TabKey>("diff");
+  const [detailTab, setDetailTab] = useState<DetailTab>("diff");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [openedPath, setOpenedPath] = useState("");
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
+  const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
+  const [isFileLoading, setIsFileLoading] = useState(false);
   const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION);
-  const [promptPreview, setPromptPreview] = useState("");
   const [status, setStatus] = useState("Ready");
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const fileLoadSeq = useRef(0);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const splitDragRef = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
+  const sidebarWidthRef = useRef<number | null>(null);
+  const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
 
   useEffect(() => {
-    void loadDesktopSettings().then(setSettings);
+    void loadDesktopSettings().then((nextSettings) => {
+      setSettings(nextSettings);
+      setInstruction(nextSettings.lastInstruction || DEFAULT_INSTRUCTION);
+      setSidebarWidthPx(clampSidebarWidth(nextSettings.sidebarWidthPx ?? defaultSidebarWidth()));
+      setSettingsLoaded(true);
+    });
   }, []);
+
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidthPx;
+  }, [sidebarWidthPx]);
+
+  useEffect(() => {
+    function handleResize() {
+      setSidebarWidthPx((current) => {
+        const next = clampSidebarWidth(current ?? defaultSidebarWidth(), workspaceRef.current);
+        sidebarWidthRef.current = next;
+        return next;
+      });
+    }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setSettings((current) => {
+        if (current.lastInstruction === instruction) {
+          return current;
+        }
+        const nextSettings = {
+          ...current,
+          lastInstruction: instruction,
+        };
+        void saveDesktopSettings(nextSettings);
+        return nextSettings;
+      });
+    }, 350);
+    return () => window.clearTimeout(timeout);
+  }, [instruction, settingsLoaded]);
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
   const branchNames = useMemo(
@@ -147,9 +208,13 @@ export default function App() {
     () => (summary?.files ?? []).map(diffToTreeFile),
     [summary?.files],
   );
+  const diffFileByPath = useMemo(
+    () => new Map(diffFiles.map((file) => [file.path, file])),
+    [diffFiles],
+  );
   const projectTreeFiles = useMemo(
-    () => projectFiles.map(projectToTreeFile),
-    [projectFiles],
+    () => projectFiles.map((file) => diffFileByPath.get(file.path) ?? projectToTreeFile(file)),
+    [diffFileByPath, projectFiles],
   );
   const allFilesByPath = useMemo(() => {
     const files = buildFileMap(projectTreeFiles);
@@ -228,7 +293,8 @@ export default function App() {
       setSelection(opened.selection);
       setOpenedPath("");
       setFileDiff(null);
-      setPromptPreview("");
+      setFilePreview(null);
+      setDetailTab("diff");
 
       const nextRefs = await listRefs(opened.snapshot.repoId);
       setRefs(nextRefs);
@@ -346,39 +412,63 @@ export default function App() {
       diffResult.summary.files[0];
     setExpandedFolders(defaultExpandedFolders(diffResult.summary.files.map((file) => file.path)));
     if (nextOpen) {
-      await openDiffFile(repoId, nextOpen);
+      await loadFileDetails(repoId, diffToTreeFile(nextOpen), "diff");
     } else {
+      fileLoadSeq.current += 1;
       setFileDiff(null);
+      setFilePreview(null);
       setOpenedPath("");
+      setIsFileLoading(false);
+      setDetailTab("diff");
     }
   }
 
-  async function openDiffFile(repoId: string, file: FileChange) {
+  async function loadFileDetails(repoId: string, file: TreeFile, nextTab?: DetailTab) {
+    const requestId = fileLoadSeq.current + 1;
+    fileLoadSeq.current = requestId;
+    const openingDiff = file.isDiffFile;
+    setOpenedPath(file.path);
+    setIsFileLoading(true);
+    setError("");
+    setDetailTab(nextTab ?? (file.isDiffFile ? "diff" : "preview"));
     try {
-      const diff = await loadFileDiff(repoId, file.id);
-      setFileDiff(diff);
-      setOpenedPath(file.path);
+      if (openingDiff) {
+        const [diff, preview] = await Promise.all([
+          loadFileDiff(repoId, file.id),
+          loadFilePreview(repoId, file.id),
+        ]);
+        if (fileLoadSeq.current !== requestId) {
+          return;
+        }
+        setFileDiff(diff);
+        setFilePreview(preview);
+      } else {
+        const preview = await loadFilePreview(repoId, file.id);
+        if (fileLoadSeq.current !== requestId) {
+          return;
+        }
+        setFilePreview(preview);
+      }
     } catch (caught) {
-      setFileDiff({
-        file,
-        patch: String(caught),
-        isTooLarge: false,
-      });
-      setOpenedPath(file.path);
+      if (fileLoadSeq.current === requestId) {
+        if (openingDiff) {
+          setFileDiff(null);
+        }
+        setFilePreview(null);
+        setError(String(caught));
+      }
+    } finally {
+      if (fileLoadSeq.current === requestId) {
+        setIsFileLoading(false);
+      }
     }
   }
 
   async function handleOpenFile(file: TreeFile) {
-    setOpenedPath(file.path);
-    setPromptPreview("");
-    if (!repo || !file.isDiffFile) {
-      setFileDiff(null);
+    if (!repo) {
       return;
     }
-    const changedFile = summary?.files.find((candidate) => candidate.path === file.path);
-    if (changedFile) {
-      await openDiffFile(repo.repoId, changedFile);
-    }
+    await loadFileDetails(repo.repoId, file);
   }
 
   async function handleToggleFile(id: FileId) {
@@ -432,7 +522,7 @@ export default function App() {
     setError("");
     try {
       const result = await buildReviewContext(repo.repoId, instruction);
-      setPromptPreview(result.prompt);
+      setDetailTab("prompt");
       await copyText(result.prompt);
       setStatus(
         `Copied prompt: ${result.diffFileCount} diff files, ${result.contextFileCount} context files`,
@@ -477,10 +567,14 @@ export default function App() {
     const normalized = sha === "tip" ? "" : sha;
     const nextBaseCommit = side === "base" ? normalized : baseCommit;
     const nextCompareCommit = side === "compare" ? normalized : compareCommit;
+    const nextMode = normalized ? "exact" : mode;
     if (side === "base") {
       setBaseCommit(normalized);
     } else {
       setCompareCommit(normalized);
+    }
+    if (nextMode !== mode) {
+      setMode(nextMode);
     }
     await refreshDiff(
       repo.repoId,
@@ -488,7 +582,7 @@ export default function App() {
       compareBranch,
       nextBaseCommit,
       nextCompareCommit,
-      mode,
+      nextMode,
     );
   }
 
@@ -527,6 +621,72 @@ export default function App() {
       setStatus("Filters saved");
     }
   }
+
+  function persistSidebarWidth(width: number) {
+    const nextWidth = clampSidebarWidth(width, workspaceRef.current);
+    setSettings((current) => {
+      if (current.sidebarWidthPx === nextWidth) {
+        return current;
+      }
+      const nextSettings = { ...current, sidebarWidthPx: nextWidth };
+      void saveDesktopSettings(nextSettings);
+      return nextSettings;
+    });
+  }
+
+  function handleSplitPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const startWidth = clampSidebarWidth(
+      sidebarWidthRef.current ?? sidebarWidthPx ?? defaultSidebarWidth(),
+      workspaceRef.current,
+    );
+    splitDragRef.current = {
+      startX: event.clientX,
+      startWidth,
+      width: startWidth,
+    };
+    document.body.classList.add("is-resizing-split");
+    window.addEventListener("pointermove", handleSplitPointerMove);
+    window.addEventListener("pointerup", handleSplitPointerUp, { once: true });
+  }
+
+  function handleSplitPointerMove(event: PointerEvent) {
+    const drag = splitDragRef.current;
+    if (!drag) {
+      return;
+    }
+    const nextWidth = clampSidebarWidth(
+      drag.startWidth + event.clientX - drag.startX,
+      workspaceRef.current,
+    );
+    drag.width = nextWidth;
+    sidebarWidthRef.current = nextWidth;
+    setSidebarWidthPx(nextWidth);
+  }
+
+  function handleSplitPointerUp() {
+    window.removeEventListener("pointermove", handleSplitPointerMove);
+    document.body.classList.remove("is-resizing-split");
+    const width = splitDragRef.current?.width ?? sidebarWidthRef.current;
+    splitDragRef.current = null;
+    if (typeof width === "number") {
+      persistSidebarWidth(width);
+    }
+  }
+
+  function handleSplitDoubleClick() {
+    const width = clampSidebarWidth(defaultSidebarWidth(), workspaceRef.current);
+    sidebarWidthRef.current = width;
+    setSidebarWidthPx(width);
+    persistSidebarWidth(width);
+  }
+
+  const workspaceStyle = sidebarWidthPx
+    ? ({ "--sidebar-width": `${sidebarWidthPx}px` } as CSSProperties)
+    : undefined;
 
   return (
     <main className="dark app-shell">
@@ -570,6 +730,7 @@ export default function App() {
 
       <section className="compare-bar">
         <SelectField
+          className="branch-control"
           label="Base"
           value={baseBranch}
           options={branchNames}
@@ -577,6 +738,7 @@ export default function App() {
           onChange={(value) => void handleBranchChange("base", value)}
         />
         <SelectField
+          className="branch-control"
           label="Compare"
           value={compareBranch}
           options={branchNames}
@@ -633,7 +795,7 @@ export default function App() {
         </Collapsible>
       </section>
 
-      <section className="workspace">
+      <section className="workspace" ref={workspaceRef} style={workspaceStyle}>
         <aside className="sidebar">
           <div className="sidebar-toolbar">
             <div className="search-box">
@@ -727,44 +889,68 @@ export default function App() {
           />
         </aside>
 
+        <button
+          type="button"
+          className="split-handle"
+          aria-label="Resize file tree"
+          onPointerDown={handleSplitPointerDown}
+          onDoubleClick={handleSplitDoubleClick}
+        />
+
         <section className="detail-pane">
-          <DiffViewer
-            diff={fileDiff}
-            selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
-            onToggleSelected={(id) => void handleToggleFile(id)}
-          />
-          <section className="prompt-panel">
-            <div className="prompt-head">
-              <div>
-                <h2>Prompt</h2>
-                <p>
-                  {selection.selected.length} selected · {formatTokens(selectedTokenTotal)} tokens
-                </p>
-              </div>
-              <Button
-                type="button"
-                className="primary-action"
-                disabled={!repo || selection.selected.length === 0 || isBusy}
-                onClick={() => void handleCopyPrompt()}
-              >
-                <Clipboard size={15} />
-                Copy Prompt
-              </Button>
+          <Tabs
+            value={detailTab}
+            onValueChange={(value) => setDetailTab(value as DetailTab)}
+            className="detail-tabs"
+          >
+            <div className="detail-tabs-bar">
+              <TabsList className="detail-tabs-list" variant="line">
+                <TabsTrigger value="diff">Diff</TabsTrigger>
+                <TabsTrigger value="preview">Preview</TabsTrigger>
+                <TabsTrigger value="prompt">Prompt</TabsTrigger>
+              </TabsList>
             </div>
-            <Textarea
-              aria-label="Review instruction"
-              value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
-            />
-            {promptPreview ? (
-              <>
-                <Separator />
-                <ScrollArea className="prompt-preview">
-                  <pre>{promptPreview}</pre>
-                </ScrollArea>
-              </>
-            ) : null}
-          </section>
+            <TabsContent value="diff" className="detail-tab-content" forceMount>
+              <DiffViewer
+                diff={fileDiff}
+                selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
+                isLoading={isFileLoading && detailTab === "diff"}
+                onToggleSelected={(id) => void handleToggleFile(id)}
+              />
+            </TabsContent>
+            <TabsContent value="preview" className="detail-tab-content" forceMount>
+              <PreviewViewer
+                preview={filePreview}
+                isLoading={isFileLoading && detailTab === "preview"}
+              />
+            </TabsContent>
+            <TabsContent value="prompt" className="detail-tab-content" forceMount>
+              <section className="prompt-workspace">
+                <div className="prompt-head">
+                  <div>
+                    <h2>Prompt</h2>
+                    <p>
+                      {selection.selected.length} selected · {formatTokens(selectedTokenTotal)} tokens
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    className="primary-action"
+                    disabled={!repo || selection.selected.length === 0 || isBusy}
+                    onClick={() => void handleCopyPrompt()}
+                  >
+                    <Clipboard size={15} />
+                    Copy Prompt
+                  </Button>
+                </div>
+                <Textarea
+                  aria-label="Review instruction"
+                  value={instruction}
+                  onChange={(event) => setInstruction(event.target.value)}
+                />
+              </section>
+            </TabsContent>
+          </Tabs>
         </section>
       </section>
 
@@ -788,6 +974,7 @@ export default function App() {
 }
 
 type SelectFieldProps = {
+  className?: string;
   label: string;
   value: string;
   options: string[];
@@ -795,20 +982,22 @@ type SelectFieldProps = {
   onChange: (value: string) => void;
 };
 
-function SelectField({ label, value, options, disabled, onChange }: SelectFieldProps) {
+function SelectField({ className = "", label, value, options, disabled, onChange }: SelectFieldProps) {
   return (
-    <label className="field-control">
+    <label className={`field-control ${className}`}>
       <span>{label}</span>
       <Select value={value} disabled={disabled} onValueChange={onChange}>
         <SelectTrigger>
           <SelectValue placeholder="Select" />
         </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option} value={option}>
-              {option}
-            </SelectItem>
-          ))}
+        <SelectContent align="start">
+          <SelectGroup>
+            {options.map((option) => (
+              <SelectItem className="select-option" key={option} value={option}>
+                <span className="select-option-text">{option}</span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
     </label>
@@ -831,13 +1020,22 @@ function CommitField({ label, value, commits, disabled, onChange }: CommitFieldP
         <SelectTrigger>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="tip">tip</SelectItem>
-          {commits.map((commit) => (
-            <SelectItem key={commit.sha} value={commit.sha}>
-              {commit.shortSha} {commit.subject}
+        <SelectContent align="start" className="commit-select-content">
+          <SelectGroup>
+            <SelectItem className="commit-select-item" value="tip">
+              <span className="commit-row">
+                <span className="commit-subject">Latest</span>
+              </span>
             </SelectItem>
-          ))}
+            {commits.map((commit) => (
+              <SelectItem className="commit-select-item" key={commit.sha} value={commit.sha}>
+                <span className="commit-row">
+                  <span className="commit-sha">{commit.shortSha}</span>
+                  <span className="commit-subject">{commit.subject}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
     </label>
@@ -907,4 +1105,19 @@ function statusLabel(status: StatusFilter) {
     default:
       return status;
   }
+}
+
+function defaultSidebarWidth() {
+  return Math.round(window.innerWidth * DEFAULT_SIDEBAR_RATIO);
+}
+
+function clampSidebarWidth(width: number, container?: HTMLElement | null) {
+  const containerWidth = container?.getBoundingClientRect().width ?? window.innerWidth;
+  const maxFromViewport = Math.round(window.innerWidth * 0.55);
+  const maxFromDetail = Math.round(containerWidth - MIN_DETAIL_WIDTH - SPLIT_HANDLE_WIDTH);
+  const maxWidth = Math.max(
+    MIN_SIDEBAR_WIDTH,
+    Math.min(maxFromViewport, maxFromDetail),
+  );
+  return Math.round(Math.min(Math.max(width, MIN_SIDEBAR_WIDTH), maxWidth));
 }

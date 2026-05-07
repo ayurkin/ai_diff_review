@@ -1,41 +1,41 @@
-import { ChevronDown, Columns2, FileWarning, Rows3 } from "lucide-react";
-import { useMemo, useRef, useState, type MutableRefObject } from "react";
-import type { FileDiff, FileId } from "@/api";
+import Editor, { DiffEditor, type Monaco } from "@monaco-editor/react";
+import { FileWarning, Loader2 } from "lucide-react";
+import type { FileDiff, FileId, FilePreview } from "@/api";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { parseUnifiedDiff, type DiffRow } from "@/lib/diffParser";
 
 type DiffViewerProps = {
   diff: FileDiff | null;
   selected: boolean;
+  isLoading: boolean;
   onToggleSelected: (id: FileId) => void;
 };
 
-export function DiffViewer({ diff, selected, onToggleSelected }: DiffViewerProps) {
-  const [viewMode, setViewMode] = useState<"unified" | "split">("unified");
-  const rows = useMemo(() => parseUnifiedDiff(diff?.patch ?? ""), [diff?.patch]);
-  const hunkRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const hunkRows = rows.filter((row) => row.kind === "hunk");
+type PreviewViewerProps = {
+  preview: FilePreview | null;
+  isLoading: boolean;
+};
+
+let monacoThemeDefined = false;
+
+export function DiffViewer({ diff, selected, isLoading, onToggleSelected }: DiffViewerProps) {
+  if (isLoading) {
+    return <LoadingState label="Loading diff" />;
+  }
 
   if (!diff) {
     return (
-      <div className="empty-detail">
-        <FileWarning size={22} />
-        <span>Open a changed file to inspect the review diff.</span>
-      </div>
+      <EmptyState label="Open a changed file to inspect the review diff." />
     );
   }
 
   const additions = diff.file.additions ?? 0;
   const deletions = diff.file.deletions ?? 0;
-  const hasFallback = diff.file.isBinary || diff.isTooLarge || rows.length === 0;
+  const hasFallback = diff.file.isBinary || diff.isTooLarge;
 
   return (
-    <section className="diff-shell">
-      <header className="diff-header">
-        <div className="diff-title">
+    <section className="editor-shell">
+      <header className="editor-header">
+        <div className="editor-title">
           <Checkbox
             checked={selected}
             aria-label={`Select ${diff.file.path}`}
@@ -46,147 +46,199 @@ export function DiffViewer({ diff, selected, onToggleSelected }: DiffViewerProps
             {diff.file.oldPath ? <p>{diff.file.oldPath}</p> : null}
           </div>
         </div>
-        <div className="diff-meta">
-          <Badge variant="outline">{diff.file.statusLabel}</Badge>
-          <Badge className="diff-add" variant="secondary">
-            +{additions}
-          </Badge>
-          <Badge className="diff-del" variant="secondary">
-            -{deletions}
-          </Badge>
-          <Badge variant="outline">{diff.file.tokenLabel} tok</Badge>
-          <ToggleGroup
-            type="single"
-            value={viewMode}
-            onValueChange={(value) => {
-              if (value) {
-                setViewMode(value as "unified" | "split");
-              }
-            }}
-          >
-            <ToggleGroupItem value="unified" aria-label="Unified diff">
-              <Rows3 size={14} />
-            </ToggleGroupItem>
-            <ToggleGroupItem value="split" aria-label="Side-by-side diff">
-              <Columns2 size={14} />
-            </ToggleGroupItem>
-          </ToggleGroup>
+        <div className="editor-meta">
+          <span className={`file-state ${statusClass(diff.file.statusLabel)}`}>
+            {statusText(diff.file.statusLabel)}
+          </span>
+          <span className="stat-add">+{additions.toLocaleString()}</span>
+          <span className="stat-del">-{deletions.toLocaleString()}</span>
+          <span className="token-chip">{diff.file.tokenLabel} tok</span>
         </div>
       </header>
 
-      <div className="hunk-toolbar">
-        <span>{hunkRows.length.toLocaleString()} hunks</span>
-        <div>
-          {hunkRows.slice(0, 8).map((row) => (
-            <Button
-              key={row.key}
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => hunkRefs.current[row.index]?.scrollIntoView({ block: "start" })}
-            >
-              <ChevronDown size={12} />
-              {row.index + 1}
-            </Button>
-          ))}
-        </div>
-      </div>
-
       {hasFallback ? (
-        <div className="diff-fallback">
-          <FileWarning size={22} />
-          <span>
-            {diff.file.isBinary
+        <EmptyState
+          label={
+            diff.file.isBinary
               ? "Binary file. Text diff is unavailable."
-              : diff.isTooLarge
-                ? "Large file. Content preview is skipped."
-                : "No textual changes in this file."}
-          </span>
-        </div>
-      ) : viewMode === "split" ? (
-        <SplitDiff rows={rows} hunkRefs={hunkRefs} />
+              : "Large file. Content preview is skipped."
+          }
+        />
       ) : (
-        <UnifiedDiff rows={rows} hunkRefs={hunkRefs} />
+        <DiffEditor
+          className="monaco-host"
+          original={diff.oldContent ?? ""}
+          modified={diff.newContent ?? ""}
+          language={languageForPath(diff.file.path)}
+          theme="ai-review-dark"
+          beforeMount={defineMonacoTheme}
+          options={{
+            automaticLayout: true,
+            contextmenu: true,
+            diffWordWrap: "off",
+            fontFamily: "Menlo, Monaco, Consolas, monospace",
+            fontSize: 13,
+            ignoreTrimWhitespace: false,
+            minimap: { enabled: false },
+            originalEditable: false,
+            readOnly: true,
+            renderSideBySide: true,
+            scrollBeyondLastLine: false,
+            useInlineViewWhenSpaceIsLimited: true,
+          }}
+        />
       )}
     </section>
   );
 }
 
-type DiffTableProps = {
-  rows: DiffRow[];
-  hunkRefs: MutableRefObject<Array<HTMLDivElement | null>>;
-};
+export function PreviewViewer({ preview, isLoading }: PreviewViewerProps) {
+  if (isLoading) {
+    return <LoadingState label="Loading preview" />;
+  }
 
-function UnifiedDiff({ rows, hunkRefs }: DiffTableProps) {
+  if (!preview) {
+    return <EmptyState label="Open a project file to preview its contents." />;
+  }
+
   return (
-    <div className="diff-table unified-diff">
-      {rows.map((row) => {
-        if (row.kind === "hunk") {
-          return (
-            <div
-              className="diff-hunk"
-              key={row.key}
-              ref={(node) => {
-                hunkRefs.current[row.index] = node;
-              }}
-            >
-              {row.header}
-            </div>
-          );
-        }
-        return (
-          <div className={`diff-line ${row.change}`} key={row.key}>
-            <span className="line-number">{row.oldLine ?? ""}</span>
-            <span className="line-number">{row.newLine ?? ""}</span>
-            <span className="line-prefix">{prefixFor(row.change)}</span>
-            <code>{row.content}</code>
+    <section className="editor-shell">
+      <header className="editor-header">
+        <div className="editor-title no-checkbox">
+          <div>
+            <h1>{preview.path}</h1>
+            <p>Read-only project preview</p>
           </div>
-        );
-      })}
+        </div>
+        <div className="editor-meta">
+          <span className="token-chip">{preview.tokenLabel} tok</span>
+        </div>
+      </header>
+
+      {preview.isTooLarge ? (
+        <EmptyState label="Large file. Content preview is skipped." />
+      ) : (
+        <Editor
+          className="monaco-host"
+          value={preview.content}
+          language={languageForPath(preview.path)}
+          theme="ai-review-dark"
+          beforeMount={defineMonacoTheme}
+          options={{
+            automaticLayout: true,
+            contextmenu: true,
+            fontFamily: "Menlo, Monaco, Consolas, monospace",
+            fontSize: 13,
+            lineNumbers: "on",
+            minimap: { enabled: false },
+            readOnly: true,
+            scrollBeyondLastLine: false,
+            wordWrap: "off",
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function EmptyState({ label }: { label: string }) {
+  return (
+    <div className="empty-detail">
+      <FileWarning size={22} />
+      <span>{label}</span>
     </div>
   );
 }
 
-function SplitDiff({ rows, hunkRefs }: DiffTableProps) {
+function LoadingState({ label }: { label: string }) {
   return (
-    <div className="diff-table split-diff">
-      {rows.map((row) => {
-        if (row.kind === "hunk") {
-          return (
-            <div
-              className="diff-hunk split"
-              key={row.key}
-              ref={(node) => {
-                hunkRefs.current[row.index] = node;
-              }}
-            >
-              {row.header}
-            </div>
-          );
-        }
-        return (
-          <div className={`split-line ${row.change}`} key={row.key}>
-            <span className="line-number">{row.oldLine ?? ""}</span>
-            <code className={row.change === "delete" || row.change === "context" ? "" : "empty"}>
-              {row.change === "add" ? "" : row.content}
-            </code>
-            <span className="line-number">{row.newLine ?? ""}</span>
-            <code className={row.change === "add" || row.change === "context" ? "" : "empty"}>
-              {row.change === "delete" ? "" : row.content}
-            </code>
-          </div>
-        );
-      })}
+    <div className="empty-detail">
+      <Loader2 className="spin" size={22} />
+      <span>{label}</span>
     </div>
   );
 }
 
-function prefixFor(change: string) {
-  if (change === "add") {
-    return "+";
+function defineMonacoTheme(monaco: Monaco) {
+  if (monacoThemeDefined) {
+    return;
   }
-  if (change === "delete") {
-    return "-";
+  monaco.editor.defineTheme("ai-review-dark", {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "abb2bf", background: "282c34" },
+      { token: "comment", foreground: "6f7785" },
+      { token: "keyword", foreground: "c678dd" },
+      { token: "string", foreground: "98c379" },
+      { token: "number", foreground: "d19a66" },
+    ],
+    colors: {
+      "editor.background": "#282c34",
+      "editor.foreground": "#abb2bf",
+      "editor.lineHighlightBackground": "#2c313a",
+      "editorLineNumber.foreground": "#5c6370",
+      "editorLineNumber.activeForeground": "#abb2bf",
+      "diffEditor.insertedTextBackground": "#2f4a36aa",
+      "diffEditor.removedTextBackground": "#593238aa",
+      "diffEditor.insertedLineBackground": "#2f4a364f",
+      "diffEditor.removedLineBackground": "#5932384f",
+    },
+  });
+  monacoThemeDefined = true;
+}
+
+function languageForPath(path: string) {
+  const ext = path.split(".").pop()?.toLowerCase();
+  switch (ext) {
+    case "ts":
+    case "tsx":
+      return "typescript";
+    case "js":
+    case "jsx":
+    case "mjs":
+    case "cjs":
+      return "javascript";
+    case "json":
+    case "jsonc":
+      return "json";
+    case "md":
+    case "markdown":
+      return "markdown";
+    case "rs":
+      return "rust";
+    case "css":
+      return "css";
+    case "html":
+      return "html";
+    case "toml":
+      return "toml";
+    case "yaml":
+    case "yml":
+      return "yaml";
+    default:
+      return "plaintext";
   }
-  return "";
+}
+
+function statusText(status: string) {
+  const first = status.charAt(0);
+  switch (first) {
+    case "A":
+      return "Added";
+    case "M":
+      return "Modified";
+    case "D":
+      return "Deleted";
+    case "R":
+      return "Renamed";
+    case "C":
+      return "Copied";
+    default:
+      return status;
+  }
+}
+
+function statusClass(status: string) {
+  return `status-${status.charAt(0).toLowerCase() || "unknown"}`;
 }

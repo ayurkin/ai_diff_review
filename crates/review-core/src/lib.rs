@@ -162,6 +162,16 @@ pub struct FileDiff {
     pub is_too_large: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreview {
+    pub path: String,
+    pub content: String,
+    pub token_count: u32,
+    pub token_label: String,
+    pub is_too_large: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewSettings {
@@ -456,7 +466,8 @@ impl GitClient {
             };
 
             let file_stats = stats.get(&path).cloned().unwrap_or_default();
-            let token_count = self.estimate_change_tokens(resolved, &path, old_path.as_deref(), &status);
+            let token_count =
+                self.estimate_change_tokens(resolved, &path, old_path.as_deref(), &status);
             files.push(FileChange {
                 id: FileId {
                     repo_id: self.repo_id.clone(),
@@ -553,6 +564,47 @@ impl GitClient {
         })
     }
 
+    pub fn file_preview(
+        &self,
+        resolved: Option<&ResolvedDiffSpec>,
+        file: Option<&FileChange>,
+        file_id: &FileId,
+    ) -> Result<FilePreview> {
+        let (content, is_too_large) = if let (Some(resolved), Some(file)) = (resolved, file) {
+            let rev = if file.status == FileStatus::Deleted {
+                &resolved.left_rev
+            } else {
+                &resolved.right_rev
+            };
+            let preview_path = if file.status == FileStatus::Deleted {
+                file.old_path.as_deref().unwrap_or(&file_id.path)
+            } else {
+                &file_id.path
+            };
+            self.show_file_limited(rev, preview_path)
+        } else {
+            self.read_worktree_file_limited(&file_id.path)
+                .or_else(|_| {
+                    let Some(resolved) = resolved else {
+                        return Err(ReviewError::Git(format!(
+                            "file is not available in worktree: {}",
+                            file_id.path
+                        )));
+                    };
+                    Ok(self.show_file_limited(&resolved.right_rev, &file_id.path))
+                })?
+        };
+        let content = content.unwrap_or_default();
+        let token_count = estimate_tokens(&content);
+        Ok(FilePreview {
+            path: file_id.path.clone(),
+            content,
+            token_count,
+            token_label: format_tokens(token_count),
+            is_too_large,
+        })
+    }
+
     fn diff_numstats(&self, resolved: &ResolvedDiffSpec) -> Result<HashMap<String, DiffStats>> {
         let mut args = vec!["diff", "--numstat", "-z"];
         if resolved.spec.rename_detection {
@@ -602,8 +654,7 @@ impl GitClient {
         let content = if *status == FileStatus::Deleted {
             self.show_file(&resolved.left_rev, old_path.unwrap_or(path))
         } else {
-            self.read_worktree_file(path)
-                .or_else(|_| self.show_file(&resolved.right_rev, path))
+            self.show_file(&resolved.right_rev, path)
         }
         .unwrap_or_default();
         estimate_tokens(&content)
@@ -620,6 +671,17 @@ impl GitClient {
             Ok(_) => (None, true),
             Err(_) => (None, false),
         }
+    }
+
+    fn read_worktree_file_limited(&self, relative_path: &str) -> Result<(Option<String>, bool)> {
+        let path = self.root.join(relative_path);
+        if std::fs::metadata(&path)?.len() > MAX_DIFF_CONTENT_BYTES as u64 {
+            return Ok((None, true));
+        }
+        Ok((
+            Some(String::from_utf8_lossy(&std::fs::read(path)?).to_string()),
+            false,
+        ))
     }
 
     pub fn build_review_prompt(
@@ -925,7 +987,9 @@ fn glob_matches(path: &str, pattern: &str) -> bool {
 }
 
 fn contains_glob(pattern: &str) -> bool {
-    pattern.chars().any(|ch| matches!(ch, '*' | '?' | '[' | ']' | '{' | '}'))
+    pattern
+        .chars()
+        .any(|ch| matches!(ch, '*' | '?' | '[' | ']' | '{' | '}'))
 }
 
 pub fn estimate_tokens(text: &str) -> u32 {
@@ -1043,6 +1107,88 @@ mod tests {
     }
 
     #[test]
+    fn exact_diff_uses_selected_commits_after_branch_tips_move() {
+        let repo = RepoFixture::new();
+        let base_selected = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("selected.txt"), "selected\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "selected feature"]);
+        let compare_selected = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+        fs::write(repo.path().join("later.txt"), "later\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "later feature"]);
+        run(repo.path(), ["checkout", "master"]);
+        fs::write(repo.path().join("master-later.txt"), "master later\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "later master"]);
+
+        let summary = repo
+            .client()
+            .diff_summary(DiffSpec {
+                base: Endpoint {
+                    branch: "master".to_string(),
+                    commit: Some(base_selected.clone()),
+                },
+                compare: Endpoint {
+                    branch: "feature".to_string(),
+                    commit: Some(compare_selected.clone()),
+                },
+                mode: DiffMode::Exact,
+                rename_detection: true,
+            })
+            .unwrap();
+        let paths: Vec<&str> = summary
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect();
+
+        assert_eq!(summary.resolved.base_sha, base_selected);
+        assert_eq!(summary.resolved.compare_sha, compare_selected);
+        assert_eq!(paths, vec!["selected.txt"]);
+    }
+
+    #[test]
+    fn historical_diff_preview_and_tokens_ignore_worktree_content() {
+        let repo = RepoFixture::new();
+        let first = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+        fs::write(repo.path().join("README.md"), "selected token\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "selected readme"]);
+        let second = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+        fs::write(repo.path().join("README.md"), "dirty ".repeat(100)).unwrap();
+        let client = repo.client();
+
+        let summary = client
+            .diff_summary(DiffSpec {
+                base: Endpoint {
+                    branch: "master".to_string(),
+                    commit: Some(first),
+                },
+                compare: Endpoint {
+                    branch: "master".to_string(),
+                    commit: Some(second),
+                },
+                mode: DiffMode::Exact,
+                rename_detection: true,
+            })
+            .unwrap();
+        let file = summary
+            .files
+            .iter()
+            .find(|file| file.path == "README.md")
+            .unwrap();
+        let preview = client
+            .file_preview(Some(&summary.resolved), Some(file), &file.id)
+            .unwrap();
+
+        assert_eq!(file.token_count, estimate_tokens("selected token"));
+        assert_eq!(preview.content, "selected token");
+        assert_eq!(preview.token_count, estimate_tokens("selected token"));
+    }
+
+    #[test]
     fn diff_handles_renames_and_unicode_paths() {
         let repo = RepoFixture::new();
         run(repo.path(), ["checkout", "-b", "feature"]);
@@ -1134,6 +1280,69 @@ mod tests {
         assert_eq!(file.deletions, Some(1));
         assert!(file.token_count > 0);
         assert_eq!(file.token_label, format_tokens(file.token_count));
+    }
+
+    #[test]
+    fn file_preview_reads_tracked_and_untracked_project_files() {
+        let repo = RepoFixture::new();
+        fs::write(
+            repo.path().join("context.ts"),
+            "export const context = true;\n",
+        )
+        .unwrap();
+        let client = repo.client();
+
+        let tracked = client
+            .file_preview(
+                None,
+                None,
+                &FileId {
+                    repo_id: client.repo_id().to_string(),
+                    path: "README.md".to_string(),
+                },
+            )
+            .unwrap();
+        let untracked = client
+            .file_preview(
+                None,
+                None,
+                &FileId {
+                    repo_id: client.repo_id().to_string(),
+                    path: "context.ts".to_string(),
+                },
+            )
+            .unwrap();
+
+        assert!(tracked.content.contains("# Test"));
+        assert!(untracked.content.contains("context = true"));
+        assert!(!tracked.is_too_large);
+        assert!(!untracked.is_too_large);
+    }
+
+    #[test]
+    fn file_preview_returns_large_file_fallback() {
+        let repo = RepoFixture::new();
+        fs::write(
+            repo.path().join("large.txt"),
+            "x".repeat(MAX_DIFF_CONTENT_BYTES + 1),
+        )
+        .unwrap();
+        let client = repo.client();
+
+        let preview = client
+            .file_preview(
+                None,
+                None,
+                &FileId {
+                    repo_id: client.repo_id().to_string(),
+                    path: "large.txt".to_string(),
+                },
+            )
+            .unwrap();
+
+        assert!(preview.is_too_large);
+        assert_eq!(preview.content, "");
+        assert_eq!(preview.token_count, 0);
     }
 
     #[test]

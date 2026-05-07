@@ -65,7 +65,7 @@ export function projectToTreeFile(file: ProjectFile): TreeFile {
   return {
     id: file.id,
     path: file.path,
-    statusLabel: file.isDiffFile ? "D" : "C",
+    statusLabel: file.isDiffFile ? undefined : "C",
     isDiffFile: file.isDiffFile,
     tokenCount: file.tokenCount,
     tokenLabel: file.tokenLabel,
