@@ -4,6 +4,17 @@
   "description": "Helps prepare context for LLM code reviews",
   "version": "0.0.9",
   "publisher": "myname",
+  "workspaces": [
+    "apps/desktop"
+  ],
+  "scripts": {
+    "compile": "tsc -p tsconfig.json",
+    "test": "mocha -r ts-node/register src/**/*.test.ts",
+    "desktop:dev": "npm --workspace apps/desktop run tauri dev",
+    "desktop:build": "npm --workspace apps/desktop run tauri build",
+    "desktop:frontend:build": "npm --workspace apps/desktop run build",
+    "core:test": "cargo test"
+  },
   "engines": {
     "vscode": "^1.80.0"
   },

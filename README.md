@@ -2,6 +2,19 @@
 
 Этот экстеншен помогает подготовить промпт для Code Review с помощью LLM (ChatGPT, Claude, etc).
 
+## Desktop MVP
+
+В репозитории также есть IDE-независимое desktop-приложение на Tauri 2:
+
+```bash
+npm install
+npm run desktop:dev
+npm run desktop:frontend:build
+npm run core:test
+```
+
+Desktop MVP умеет открыть Git-репозиторий по пути, выбрать base/compare ветки и опциональные коммиты, переключить режим `base...compare` / exact diff, выбрать файлы из diff или project list, открыть patch выбранного diff-файла и скопировать review prompt.
+
 ## Как пользоваться
 
 1. Откройте проект с Git репозиторием в VS Code.
@@ -22,6 +35,9 @@
 
 ## Команды для разработки
 * `npm install` — установить зависимости.
-* `npx tsc -p tsconfig.json` — проверить сборку и скомпилировать в `out/`.
-* `npx mocha -r ts-node/register src/**/*.test.ts` — запустить юнит-тесты (используются временные Git-репозитории).
+* `npm run compile` — проверить сборку VS Code extension и скомпилировать в `out/`.
+* `npm test` — запустить TypeScript unit tests для extension (используются временные Git-репозитории).
+* `npm run core:test` — запустить Rust tests для shared core и Tauri backend.
+* `npm run desktop:frontend:build` — проверить React/Vite frontend.
+* `npm run desktop:build` — собрать Tauri desktop app bundle.
 * Для ручной проверки UI: в VS Code выберите **Run → Start Debugging** чтобы открыть Extension Development Host и протестировать панели AI Review.

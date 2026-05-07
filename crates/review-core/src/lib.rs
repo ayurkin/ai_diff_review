@@ -1,0 +1,1216 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReviewError {
+    #[error("git failed: {0}")]
+    Git(String),
+    #[error("io failed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("path is not valid UTF-8: {0}")]
+    InvalidPath(PathBuf),
+}
+
+pub type Result<T> = std::result::Result<T, ReviewError>;
+
+const MAX_DIFF_CONTENT_BYTES: usize = 500_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[serde(rename_all = "camelCase")]
+pub struct FileId {
+    pub repo_id: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSnapshot {
+    pub repo_id: String,
+    pub root: String,
+    pub current_branch: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefKind {
+    Local,
+    Remote,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefInfo {
+    pub name: String,
+    pub full_name: String,
+    pub target: String,
+    pub upstream: Option<String>,
+    pub last_commit_date: Option<String>,
+    pub subject: Option<String>,
+    pub kind: RefKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitInfo {
+    pub sha: String,
+    pub short_sha: String,
+    pub timestamp: i64,
+    pub author: String,
+    pub subject: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitPage {
+    pub commits: Vec<CommitInfo>,
+    pub next_skip: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Endpoint {
+    pub branch: String,
+    pub commit: Option<String>,
+}
+
+impl Endpoint {
+    pub fn rev(&self) -> &str {
+        self.commit.as_deref().unwrap_or(&self.branch)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffMode {
+    MergeBase,
+    Exact,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSpec {
+    pub base: Endpoint,
+    pub compare: Endpoint,
+    pub mode: DiffMode,
+    pub rename_detection: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedDiffSpec {
+    pub spec: DiffSpec,
+    pub left_rev: String,
+    pub right_rev: String,
+    pub base_sha: String,
+    pub compare_sha: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    Unmerged,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub id: FileId,
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: FileStatus,
+    pub status_label: String,
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+    pub is_binary: bool,
+    pub token_count: u32,
+    pub token_label: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffSummary {
+    pub resolved: ResolvedDiffSpec,
+    pub files: Vec<FileChange>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFile {
+    pub id: FileId,
+    pub path: String,
+    pub is_diff_file: bool,
+    pub token_count: u32,
+    pub token_label: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    pub file: FileChange,
+    pub patch: String,
+    pub old_content: Option<String>,
+    pub new_content: Option<String>,
+    pub is_too_large: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSettings {
+    pub diff_ignore_patterns: Vec<String>,
+    pub project_ignore_patterns: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionSnapshot {
+    pub selected: Vec<FileId>,
+    pub stale_selected: Vec<FileId>,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub enum SelectionOp {
+    Toggle {
+        #[serde(alias = "fileId")]
+        file_id: FileId,
+    },
+    Set {
+        #[serde(alias = "fileId")]
+        file_id: FileId,
+        selected: bool,
+    },
+    SetMany {
+        #[serde(alias = "fileIds")]
+        file_ids: Vec<FileId>,
+        selected: bool,
+    },
+    Clear,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SelectionState {
+    selected: BTreeSet<FileId>,
+    stale_selected: BTreeSet<FileId>,
+    revision: u64,
+}
+
+impl SelectionState {
+    pub fn apply(&mut self, op: SelectionOp) -> SelectionSnapshot {
+        match op {
+            SelectionOp::Toggle { file_id } => {
+                if !self.selected.remove(&file_id) {
+                    self.selected.insert(file_id);
+                }
+            }
+            SelectionOp::Set { file_id, selected } => {
+                if selected {
+                    self.selected.insert(file_id);
+                } else {
+                    self.selected.remove(&file_id);
+                    self.stale_selected.remove(&file_id);
+                }
+            }
+            SelectionOp::SetMany { file_ids, selected } => {
+                for file_id in file_ids {
+                    if selected {
+                        self.selected.insert(file_id);
+                    } else {
+                        self.selected.remove(&file_id);
+                        self.stale_selected.remove(&file_id);
+                    }
+                }
+            }
+            SelectionOp::Clear => {
+                self.selected.clear();
+                self.stale_selected.clear();
+            }
+        }
+        self.revision += 1;
+        self.snapshot()
+    }
+
+    pub fn reconcile<I>(&mut self, visible_files: I) -> SelectionSnapshot
+    where
+        I: IntoIterator<Item = FileId>,
+    {
+        let visible: BTreeSet<FileId> = visible_files.into_iter().collect();
+        let mut stale = BTreeSet::new();
+        for file_id in &self.selected {
+            if !visible.contains(file_id) {
+                stale.insert(file_id.clone());
+            }
+        }
+        self.stale_selected = stale;
+        self.revision += 1;
+        self.snapshot()
+    }
+
+    pub fn selected_paths(&self) -> Vec<String> {
+        self.selected.iter().map(|id| id.path.clone()).collect()
+    }
+
+    pub fn snapshot(&self) -> SelectionSnapshot {
+        SelectionSnapshot {
+            selected: self.selected.iter().cloned().collect(),
+            stale_selected: self.stale_selected.iter().cloned().collect(),
+            revision: self.revision,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GitClient {
+    root: PathBuf,
+    repo_id: String,
+}
+
+impl GitClient {
+    pub fn open(path: impl AsRef<Path>) -> Result<(Self, RepoSnapshot)> {
+        let root = Self::run_at(path.as_ref(), ["rev-parse", "--show-toplevel"])?;
+        let root_path = PathBuf::from(root.trim());
+        let repo_id = root_path
+            .to_str()
+            .ok_or_else(|| ReviewError::InvalidPath(root_path.clone()))?
+            .to_string();
+        let client = Self {
+            root: root_path,
+            repo_id,
+        };
+        let current_branch = client
+            .run(["rev-parse", "--abbrev-ref", "HEAD"])
+            .ok()
+            .map(|branch| branch.trim().to_string())
+            .filter(|branch| !branch.is_empty() && branch != "HEAD");
+        let snapshot = RepoSnapshot {
+            repo_id: client.repo_id.clone(),
+            root: client.root_string()?,
+            current_branch,
+        };
+        Ok((client, snapshot))
+    }
+
+    pub fn repo_id(&self) -> &str {
+        &self.repo_id
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn root_string(&self) -> Result<String> {
+        self.root
+            .to_str()
+            .map(ToString::to_string)
+            .ok_or_else(|| ReviewError::InvalidPath(self.root.clone()))
+    }
+
+    pub fn list_refs(&self) -> Result<Vec<RefInfo>> {
+        let output = self.run([
+            "for-each-ref",
+            "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(subject)",
+            "refs/heads",
+            "refs/remotes",
+        ])?;
+
+        let mut refs = Vec::new();
+        for line in output.lines() {
+            let parts: Vec<&str> = line.split('\0').collect();
+            if parts.len() < 6 {
+                continue;
+            }
+            let full_name = parts[0].to_string();
+            if full_name.ends_with("/HEAD") {
+                continue;
+            }
+            let kind = if full_name.starts_with("refs/remotes/") {
+                RefKind::Remote
+            } else {
+                RefKind::Local
+            };
+            refs.push(RefInfo {
+                name: parts[1].to_string(),
+                full_name,
+                target: parts[2].to_string(),
+                upstream: non_empty(parts[3]),
+                last_commit_date: non_empty(parts[4]),
+                subject: non_empty(parts[5]),
+                kind,
+            });
+        }
+        refs.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(refs)
+    }
+
+    pub fn list_commits(&self, rev: &str, skip: usize, limit: usize) -> Result<CommitPage> {
+        let output = self.run([
+            "log",
+            rev,
+            "--format=%H%x00%h%x00%ct%x00%an%x00%s",
+            "--max-count",
+            &limit.to_string(),
+            "--skip",
+            &skip.to_string(),
+        ])?;
+        let commits: Vec<CommitInfo> = output
+            .lines()
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split('\0').collect();
+                if parts.len() < 5 {
+                    return None;
+                }
+                Some(CommitInfo {
+                    sha: parts[0].to_string(),
+                    short_sha: parts[1].to_string(),
+                    timestamp: parts[2].parse().unwrap_or_default(),
+                    author: parts[3].to_string(),
+                    subject: parts[4].to_string(),
+                })
+            })
+            .collect();
+        let next_skip = (commits.len() == limit).then_some(skip + limit);
+        Ok(CommitPage { commits, next_skip })
+    }
+
+    pub fn resolve_diff_spec(&self, spec: DiffSpec) -> Result<ResolvedDiffSpec> {
+        let base_sha = self.verify_commit(spec.base.rev())?;
+        let compare_sha = self.verify_commit(spec.compare.rev())?;
+        let left_rev = match spec.mode {
+            DiffMode::MergeBase => self
+                .run(["merge-base", &base_sha, &compare_sha])?
+                .trim()
+                .to_string(),
+            DiffMode::Exact => base_sha.clone(),
+        };
+        Ok(ResolvedDiffSpec {
+            spec,
+            left_rev,
+            right_rev: compare_sha.clone(),
+            base_sha,
+            compare_sha,
+        })
+    }
+
+    pub fn diff_summary(&self, spec: DiffSpec) -> Result<DiffSummary> {
+        self.diff_summary_with_settings(spec, &ReviewSettings::default())
+    }
+
+    pub fn diff_summary_with_settings(
+        &self,
+        spec: DiffSpec,
+        settings: &ReviewSettings,
+    ) -> Result<DiffSummary> {
+        let resolved = self.resolve_diff_spec(spec)?;
+        let mut files = self.diff_files(&resolved)?;
+        files.retain(|file| !is_ignored(&file.path, &settings.diff_ignore_patterns));
+        Ok(DiffSummary { resolved, files })
+    }
+
+    pub fn diff_files(&self, resolved: &ResolvedDiffSpec) -> Result<Vec<FileChange>> {
+        let stats = self.diff_numstats(resolved)?;
+        let mut args = vec!["diff", "--name-status", "-z"];
+        if resolved.spec.rename_detection {
+            args.push("--find-renames");
+        }
+        args.push(&resolved.left_rev);
+        args.push(&resolved.right_rev);
+        args.push("--");
+        let output = self.run_bytes(args)?;
+        let fields: Vec<String> = output
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+            .map(|field| String::from_utf8_lossy(field).to_string())
+            .collect();
+
+        let mut files = Vec::new();
+        let mut i = 0;
+        while i < fields.len() {
+            let raw_status = fields[i].clone();
+            i += 1;
+            let status_code = raw_status.chars().next().unwrap_or('?');
+            let status = status_from_code(status_code);
+            let (old_path, path) = if matches!(status, FileStatus::Renamed | FileStatus::Copied) {
+                if i + 1 >= fields.len() {
+                    break;
+                }
+                let old_path = fields[i].clone();
+                let path = fields[i + 1].clone();
+                i += 2;
+                (Some(old_path), path)
+            } else {
+                if i >= fields.len() {
+                    break;
+                }
+                let path = fields[i].clone();
+                i += 1;
+                (None, path)
+            };
+
+            let file_stats = stats.get(&path).cloned().unwrap_or_default();
+            let token_count = self.estimate_change_tokens(resolved, &path, old_path.as_deref(), &status);
+            files.push(FileChange {
+                id: FileId {
+                    repo_id: self.repo_id.clone(),
+                    path: path.clone(),
+                },
+                path,
+                old_path,
+                status,
+                status_label: raw_status,
+                additions: file_stats.additions,
+                deletions: file_stats.deletions,
+                is_binary: file_stats.is_binary,
+                token_count,
+                token_label: format_tokens(token_count),
+            });
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    pub fn project_files(&self, diff_paths: &BTreeSet<String>) -> Result<Vec<ProjectFile>> {
+        self.project_files_with_settings(diff_paths, &ReviewSettings::default())
+    }
+
+    pub fn project_files_with_settings(
+        &self,
+        diff_paths: &BTreeSet<String>,
+        settings: &ReviewSettings,
+    ) -> Result<Vec<ProjectFile>> {
+        let output = self.run_bytes([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])?;
+        let mut files: Vec<ProjectFile> = output
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+            .map(|field| String::from_utf8_lossy(field).to_string())
+            .filter(|path| !is_ignored(path, &settings.project_ignore_patterns))
+            .map(|path| {
+                let token_count = self.estimate_project_tokens(&path);
+                ProjectFile {
+                    id: FileId {
+                        repo_id: self.repo_id.clone(),
+                        path: path.clone(),
+                    },
+                    is_diff_file: diff_paths.contains(&path),
+                    token_count,
+                    token_label: format_tokens(token_count),
+                    path,
+                }
+            })
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    pub fn file_diff(&self, resolved: &ResolvedDiffSpec, file: &FileChange) -> Result<FileDiff> {
+        let path_for_diff = file.old_path.as_deref().unwrap_or(&file.path);
+        let mut args = vec!["diff", "--no-ext-diff"];
+        if resolved.spec.rename_detection {
+            args.push("--find-renames");
+        }
+        args.push(&resolved.left_rev);
+        args.push(&resolved.right_rev);
+        args.push("--");
+        args.push(path_for_diff);
+        if file.old_path.is_some() {
+            args.push(&file.path);
+        }
+        let patch = self.run(args)?;
+        let (old_content, old_too_large) = if file.status == FileStatus::Added || file.is_binary {
+            (None, false)
+        } else {
+            self.show_file_limited(
+                &resolved.left_rev,
+                file.old_path.as_deref().unwrap_or(&file.path),
+            )
+        };
+        let (new_content, new_too_large) = if file.status == FileStatus::Deleted || file.is_binary {
+            (None, false)
+        } else {
+            self.show_file_limited(&resolved.right_rev, &file.path)
+        };
+        let is_too_large = old_too_large || new_too_large;
+        Ok(FileDiff {
+            file: file.clone(),
+            patch,
+            old_content,
+            new_content,
+            is_too_large,
+        })
+    }
+
+    fn diff_numstats(&self, resolved: &ResolvedDiffSpec) -> Result<HashMap<String, DiffStats>> {
+        let mut args = vec!["diff", "--numstat", "-z"];
+        if resolved.spec.rename_detection {
+            args.push("--find-renames");
+        }
+        args.push(&resolved.left_rev);
+        args.push(&resolved.right_rev);
+        args.push("--");
+        let output = self.run_bytes(args)?;
+        let fields: Vec<String> = output
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+            .map(|field| String::from_utf8_lossy(field).to_string())
+            .collect();
+
+        let mut stats = HashMap::new();
+        let mut i = 0;
+        while i < fields.len() {
+            let header = &fields[i];
+            i += 1;
+            let parts: Vec<&str> = header.split('\t').collect();
+            if parts.len() < 3 {
+                continue;
+            }
+            let path = if parts[2].is_empty() {
+                if i + 1 >= fields.len() {
+                    break;
+                }
+                let path = fields[i + 1].clone();
+                i += 2;
+                path
+            } else {
+                parts[2].to_string()
+            };
+            stats.insert(path, DiffStats::from_numstat(parts[0], parts[1]));
+        }
+        Ok(stats)
+    }
+
+    fn estimate_change_tokens(
+        &self,
+        resolved: &ResolvedDiffSpec,
+        path: &str,
+        old_path: Option<&str>,
+        status: &FileStatus,
+    ) -> u32 {
+        let content = if *status == FileStatus::Deleted {
+            self.show_file(&resolved.left_rev, old_path.unwrap_or(path))
+        } else {
+            self.read_worktree_file(path)
+                .or_else(|_| self.show_file(&resolved.right_rev, path))
+        }
+        .unwrap_or_default();
+        estimate_tokens(&content)
+    }
+
+    fn estimate_project_tokens(&self, path: &str) -> u32 {
+        let content = self.read_worktree_file(path).unwrap_or_default();
+        estimate_tokens(&content)
+    }
+
+    fn show_file_limited(&self, rev: &str, path: &str) -> (Option<String>, bool) {
+        match self.show_file(rev, path) {
+            Ok(content) if content.len() <= MAX_DIFF_CONTENT_BYTES => (Some(content), false),
+            Ok(_) => (None, true),
+            Err(_) => (None, false),
+        }
+    }
+
+    pub fn build_review_prompt(
+        &self,
+        resolved: &ResolvedDiffSpec,
+        instruction: &str,
+        diff_files: &[FileChange],
+        context_paths: &[String],
+    ) -> Result<String> {
+        let mut files_xml = String::new();
+        for file in diff_files {
+            let patch = self.file_diff(resolved, file)?.patch;
+            let content = if file.status == FileStatus::Deleted {
+                String::new()
+            } else {
+                self.show_file(&resolved.right_rev, &file.path)
+                    .unwrap_or_default()
+            };
+            files_xml.push_str(&format!(
+                "\n<file path=\"{}\" status=\"{}\">\n<diff>\n{}\n</diff>\n{}\n</file>\n",
+                escape_xml(&file.path),
+                escape_xml(&file.status_label),
+                escape_xml(&patch),
+                if file.status == FileStatus::Deleted {
+                    String::new()
+                } else {
+                    format!(
+                        "<content_compare>\n{}\n</content_compare>",
+                        escape_xml(&content)
+                    )
+                }
+            ));
+        }
+
+        let mut context_xml = String::new();
+        if !context_paths.is_empty() {
+            context_xml.push_str("<supplementary_files>\n");
+            for path in context_paths {
+                let content = self
+                    .read_worktree_file(path)
+                    .or_else(|_| self.show_file(&resolved.right_rev, path))
+                    .unwrap_or_default();
+                context_xml.push_str(&format!(
+                    "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
+                    escape_xml(path),
+                    escape_xml(&content)
+                ));
+            }
+            context_xml.push_str("</supplementary_files>");
+        }
+
+        let mut all_paths: Vec<String> = diff_files
+            .iter()
+            .map(|file| file.path.clone())
+            .chain(context_paths.iter().cloned())
+            .collect();
+        all_paths.sort();
+        all_paths.dedup();
+        let directory_structure = all_paths
+            .iter()
+            .map(|path| format!("    {path}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Ok(format!(
+            r#"<instructions>
+{instruction}
+</instructions>
+
+<context>
+    <diff>
+        <mode>{mode:?}</mode>
+        <base branch="{base_branch}" rev="{base_sha}" />
+        <compare branch="{compare_branch}" rev="{compare_sha}" />
+        <left_rev>{left_rev}</left_rev>
+        <right_rev>{right_rev}</right_rev>
+    </diff>
+    <directory_structure>
+{directory_structure}
+    </directory_structure>
+    {context_xml}
+</context>
+
+<files>
+{files_xml}
+</files>"#,
+            instruction = escape_xml(instruction),
+            mode = resolved.spec.mode,
+            base_branch = escape_xml(&resolved.spec.base.branch),
+            base_sha = escape_xml(&resolved.base_sha),
+            compare_branch = escape_xml(&resolved.spec.compare.branch),
+            compare_sha = escape_xml(&resolved.compare_sha),
+            left_rev = escape_xml(&resolved.left_rev),
+            right_rev = escape_xml(&resolved.right_rev),
+            directory_structure = directory_structure,
+            context_xml = context_xml,
+            files_xml = files_xml,
+        ))
+    }
+
+    fn verify_commit(&self, rev: &str) -> Result<String> {
+        self.run(["rev-parse", "--verify", &format!("{rev}^{{commit}}")])
+            .map(|output| output.trim().to_string())
+    }
+
+    fn show_file(&self, rev: &str, path: &str) -> Result<String> {
+        self.run(["show", &format!("{rev}:{path}")])
+    }
+
+    fn read_worktree_file(&self, relative_path: &str) -> Result<String> {
+        let path = self.root.join(relative_path);
+        Ok(String::from_utf8_lossy(&std::fs::read(path)?).to_string())
+    }
+
+    fn run<I, S>(&self, args: I) -> Result<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let output = self.run_bytes(args)?;
+        Ok(String::from_utf8_lossy(&output).trim_end().to_string())
+    }
+
+    fn run_bytes<I, S>(&self, args: I) -> Result<Vec<u8>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        Self::run_at_bytes(&self.root, args)
+    }
+
+    fn run_at<I, S>(cwd: &Path, args: I) -> Result<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let output = Self::run_at_bytes(cwd, args)?;
+        Ok(String::from_utf8_lossy(&output).trim_end().to_string())
+    }
+
+    fn run_at_bytes<I, S>(cwd: &Path, args: I) -> Result<Vec<u8>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()?;
+        if output.status.success() {
+            return Ok(output.stdout);
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(ReviewError::Git(if stderr.is_empty() {
+            stdout
+        } else {
+            stderr
+        }))
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiffStore {
+    summary: Option<DiffSummary>,
+}
+
+impl DiffStore {
+    pub fn set_summary(&mut self, summary: DiffSummary) {
+        self.summary = Some(summary);
+    }
+
+    pub fn summary(&self) -> Option<&DiffSummary> {
+        self.summary.as_ref()
+    }
+
+    pub fn diff_paths(&self) -> BTreeSet<String> {
+        self.summary
+            .as_ref()
+            .map(|summary| summary.files.iter().map(|file| file.path.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn selected_diff_files(&self, selected_paths: &[String]) -> Vec<FileChange> {
+        let selected: BTreeSet<&str> = selected_paths.iter().map(String::as_str).collect();
+        self.summary
+            .as_ref()
+            .map(|summary| {
+                summary
+                    .files
+                    .iter()
+                    .filter(|file| selected.contains(file.path.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn file_by_path(&self, path: &str) -> Option<FileChange> {
+        self.summary
+            .as_ref()?
+            .files
+            .iter()
+            .find(|file| file.path == path)
+            .cloned()
+    }
+}
+
+pub fn split_selected_paths(
+    selected_paths: Vec<String>,
+    diff_paths: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    let mut diff = Vec::new();
+    let mut context = Vec::new();
+    for path in selected_paths {
+        if diff_paths.contains(&path) {
+            diff.push(path);
+        } else {
+            context.push(path);
+        }
+    }
+    (diff, context)
+}
+
+pub fn index_by_path(files: &[FileChange]) -> HashMap<String, FileChange> {
+    files
+        .iter()
+        .map(|file| (file.path.clone(), file.clone()))
+        .collect()
+}
+
+#[derive(Clone, Debug, Default)]
+struct DiffStats {
+    additions: Option<u32>,
+    deletions: Option<u32>,
+    is_binary: bool,
+}
+
+impl DiffStats {
+    fn from_numstat(additions: &str, deletions: &str) -> Self {
+        let is_binary = additions == "-" || deletions == "-";
+        Self {
+            additions: (!is_binary).then(|| additions.parse().unwrap_or_default()),
+            deletions: (!is_binary).then(|| deletions.parse().unwrap_or_default()),
+            is_binary,
+        }
+    }
+}
+
+fn status_from_code(code: char) -> FileStatus {
+    match code {
+        'A' => FileStatus::Added,
+        'M' => FileStatus::Modified,
+        'D' => FileStatus::Deleted,
+        'R' => FileStatus::Renamed,
+        'C' => FileStatus::Copied,
+        'U' => FileStatus::Unmerged,
+        _ => FileStatus::Unknown,
+    }
+}
+
+fn is_ignored(path: &str, patterns: &[String]) -> bool {
+    let normalized_path = path.replace('\\', "/");
+    patterns
+        .iter()
+        .any(|pattern| pattern_matches(&normalized_path, pattern))
+}
+
+fn pattern_matches(path: &str, raw_pattern: &str) -> bool {
+    let pattern = raw_pattern.trim().replace('\\', "/");
+    if pattern.is_empty() {
+        return false;
+    }
+
+    if glob_matches(path, &pattern) {
+        return true;
+    }
+
+    if !pattern.contains('/') && glob_matches(path, &format!("**/{pattern}")) {
+        return true;
+    }
+
+    if !contains_glob(&pattern) {
+        let segments: Vec<&str> = path.split('/').collect();
+        return segments.iter().any(|segment| *segment == pattern)
+            || path == pattern
+            || path.starts_with(&format!("{pattern}/"))
+            || path.ends_with(&format!("/{pattern}"));
+    }
+
+    false
+}
+
+fn glob_matches(path: &str, pattern: &str) -> bool {
+    globset::GlobBuilder::new(pattern)
+        .literal_separator(true)
+        .backslash_escape(false)
+        .build()
+        .map(|glob| glob.compile_matcher().is_match(path))
+        .unwrap_or(false)
+}
+
+fn contains_glob(pattern: &str) -> bool {
+    pattern.chars().any(|ch| matches!(ch, '*' | '?' | '[' | ']' | '{' | '}'))
+}
+
+pub fn estimate_tokens(text: &str) -> u32 {
+    if text.is_empty() {
+        0
+    } else {
+        let tokens = text.len().div_ceil(4);
+        u32::try_from(tokens).unwrap_or(u32::MAX).max(1)
+    }
+}
+
+pub fn format_tokens(count: u32) -> String {
+    if count >= 1_000 {
+        let shortened = (count as f64) / 1_000.0;
+        let rounded = (shortened * 10.0).round() / 10.0;
+        if (rounded.fract()).abs() < f64::EPSILON {
+            format!("{rounded:.0}K")
+        } else {
+            format!("{rounded:.1}K")
+        }
+    } else {
+        count.to_string()
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    struct RepoFixture {
+        dir: TempDir,
+    }
+
+    impl RepoFixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            run(dir.path(), ["init"]);
+            run(dir.path(), ["config", "user.email", "test@example.com"]);
+            run(dir.path(), ["config", "user.name", "Test User"]);
+            fs::write(dir.path().join("README.md"), "# Test\n").unwrap();
+            run(dir.path(), ["add", "."]);
+            run(dir.path(), ["commit", "-m", "initial"]);
+            Self { dir }
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn client(&self) -> GitClient {
+            GitClient::open(self.path()).unwrap().0
+        }
+    }
+
+    #[test]
+    fn merge_base_diff_detects_branch_changes() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("feature.txt"), "hello\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "feature"]);
+
+        let summary = repo
+            .client()
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+
+        assert_eq!(summary.files.len(), 1);
+        assert_eq!(summary.files[0].path, "feature.txt");
+        assert_eq!(summary.files[0].status, FileStatus::Added);
+    }
+
+    #[test]
+    fn exact_diff_supports_two_commits_on_one_branch() {
+        let repo = RepoFixture::new();
+        let first = run(repo.path(), ["rev-parse", "HEAD"]);
+        fs::write(repo.path().join("README.md"), "# Changed\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "change readme"]);
+        let second = run(repo.path(), ["rev-parse", "HEAD"]);
+
+        let summary = repo
+            .client()
+            .diff_summary(DiffSpec {
+                base: Endpoint {
+                    branch: "master".to_string(),
+                    commit: Some(first.trim().to_string()),
+                },
+                compare: Endpoint {
+                    branch: "master".to_string(),
+                    commit: Some(second.trim().to_string()),
+                },
+                mode: DiffMode::Exact,
+                rename_detection: true,
+            })
+            .unwrap();
+
+        assert_eq!(summary.files.len(), 1);
+        assert_eq!(summary.files[0].path, "README.md");
+        assert_eq!(summary.files[0].status, FileStatus::Modified);
+    }
+
+    #[test]
+    fn diff_handles_renames_and_unicode_paths() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::create_dir_all(repo.path().join("src")).unwrap();
+        fs::rename(
+            repo.path().join("README.md"),
+            repo.path().join("src/привет file.md"),
+        )
+        .unwrap();
+        run(repo.path(), ["add", "-A"]);
+        run(repo.path(), ["commit", "-m", "rename"]);
+
+        let summary = repo
+            .client()
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+
+        assert_eq!(summary.files.len(), 1);
+        assert_eq!(summary.files[0].path, "src/привет file.md");
+        assert_eq!(summary.files[0].old_path.as_deref(), Some("README.md"));
+        assert_eq!(summary.files[0].status, FileStatus::Renamed);
+    }
+
+    #[test]
+    fn project_files_include_untracked_and_exclude_ignored() {
+        let repo = RepoFixture::new();
+        fs::write(repo.path().join(".gitignore"), "*.log\n").unwrap();
+        fs::write(repo.path().join("context.ts"), "export {}\n").unwrap();
+        fs::write(repo.path().join("debug.log"), "ignored\n").unwrap();
+
+        let files = repo.client().project_files(&BTreeSet::new()).unwrap();
+        let paths: Vec<String> = files.into_iter().map(|file| file.path).collect();
+
+        assert!(paths.contains(&"README.md".to_string()));
+        assert!(paths.contains(&"context.ts".to_string()));
+        assert!(!paths.contains(&"debug.log".to_string()));
+    }
+
+    #[test]
+    fn ignore_settings_apply_separately_to_diff_and_project_files() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::create_dir_all(repo.path().join("src")).unwrap();
+        fs::write(repo.path().join("src/app.ts"), "export const value = 1;\n").unwrap();
+        fs::write(repo.path().join("package-lock.json"), "{}\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "feature"]);
+        fs::create_dir_all(repo.path().join("dist")).unwrap();
+        fs::write(repo.path().join("dist/generated.js"), "generated\n").unwrap();
+
+        let settings = ReviewSettings {
+            diff_ignore_patterns: vec!["package-lock.json".to_string()],
+            project_ignore_patterns: vec!["dist".to_string()],
+        };
+        let client = repo.client();
+        let summary = client
+            .diff_summary_with_settings(spec("master", "feature", DiffMode::MergeBase), &settings)
+            .unwrap();
+        let diff_paths: Vec<String> = summary.files.iter().map(|file| file.path.clone()).collect();
+
+        assert_eq!(diff_paths, vec!["src/app.ts".to_string()]);
+
+        let project_paths: Vec<String> = client
+            .project_files_with_settings(&BTreeSet::new(), &settings)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+
+        assert!(project_paths.contains(&"src/app.ts".to_string()));
+        assert!(!project_paths.contains(&"dist/generated.js".to_string()));
+    }
+
+    #[test]
+    fn changed_files_include_stats_and_token_estimates() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("README.md"), "# Changed\nextra\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "change readme"]);
+
+        let summary = repo
+            .client()
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+        let file = &summary.files[0];
+
+        assert_eq!(file.additions, Some(2));
+        assert_eq!(file.deletions, Some(1));
+        assert!(file.token_count > 0);
+        assert_eq!(file.token_label, format_tokens(file.token_count));
+    }
+
+    #[test]
+    fn selection_op_accepts_frontend_camel_case_payload() {
+        let payload = serde_json::json!({
+            "type": "toggle",
+            "fileId": {
+                "repoId": "repo",
+                "path": "src/app.ts"
+            }
+        });
+        let op: SelectionOp = serde_json::from_value(payload).unwrap();
+
+        match op {
+            SelectionOp::Toggle { file_id } => {
+                assert_eq!(file_id.repo_id, "repo");
+                assert_eq!(file_id.path, "src/app.ts");
+            }
+            _ => panic!("expected toggle op"),
+        }
+    }
+
+    #[test]
+    fn selection_reconcile_marks_stale_without_unchecking() {
+        let repo_id = "repo".to_string();
+        let keep = FileId {
+            repo_id: repo_id.clone(),
+            path: "keep.ts".to_string(),
+        };
+        let removed = FileId {
+            repo_id,
+            path: "removed.ts".to_string(),
+        };
+        let mut selection = SelectionState::default();
+        selection.apply(SelectionOp::SetMany {
+            file_ids: vec![keep.clone(), removed.clone()],
+            selected: true,
+        });
+
+        let snapshot = selection.reconcile(vec![keep.clone()]);
+
+        assert!(snapshot.selected.contains(&keep));
+        assert!(snapshot.selected.contains(&removed));
+        assert!(snapshot.stale_selected.contains(&removed));
+    }
+
+    fn spec(base: &str, compare: &str, mode: DiffMode) -> DiffSpec {
+        DiffSpec {
+            base: Endpoint {
+                branch: base.to_string(),
+                commit: None,
+            },
+            compare: Endpoint {
+                branch: compare.to_string(),
+                commit: None,
+            },
+            mode,
+            rename_detection: true,
+        }
+    }
+
+    fn run<I, S>(cwd: &Path, args: I) -> String
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+}

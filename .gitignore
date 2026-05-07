@@ -1,5 +1,10 @@
 # Compiled output
 out/
+target/
+dist/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 *.js
 *.js.map
 
@@ -11,6 +16,8 @@ node_modules/
 
 # Package files
 *.vsix
+*.dmg
+*.app
 
 # OS files
 .DS_Store
