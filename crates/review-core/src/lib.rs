@@ -12,6 +12,8 @@ pub enum ReviewError {
     Io(#[from] std::io::Error),
     #[error("path is not valid UTF-8: {0}")]
     InvalidPath(PathBuf),
+    #[error("template failed: {0}")]
+    Template(String),
 }
 
 pub type Result<T> = std::result::Result<T, ReviewError>;
@@ -48,6 +50,8 @@ pub struct RefInfo {
     pub target: String,
     pub upstream: Option<String>,
     pub last_commit_date: Option<String>,
+    pub last_commit_timestamp: Option<i64>,
+    pub author: Option<String>,
     pub subject: Option<String>,
     pub kind: RefKind,
 }
@@ -327,7 +331,7 @@ impl GitClient {
     pub fn list_refs(&self) -> Result<Vec<RefInfo>> {
         let output = self.run([
             "for-each-ref",
-            "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(subject)",
+            "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(committerdate:unix)%00%(authorname)%00%(subject)",
             "refs/heads",
             "refs/remotes",
         ])?;
@@ -335,7 +339,7 @@ impl GitClient {
         let mut refs = Vec::new();
         for line in output.lines() {
             let parts: Vec<&str> = line.split('\0').collect();
-            if parts.len() < 6 {
+            if parts.len() < 8 {
                 continue;
             }
             let full_name = parts[0].to_string();
@@ -353,7 +357,9 @@ impl GitClient {
                 target: parts[2].to_string(),
                 upstream: non_empty(parts[3]),
                 last_commit_date: non_empty(parts[4]),
-                subject: non_empty(parts[5]),
+                last_commit_timestamp: parts[5].parse().ok(),
+                author: non_empty(parts[6]),
+                subject: non_empty(parts[7]),
                 kind,
             });
         }
@@ -510,7 +516,37 @@ impl GitClient {
             .map(|field| String::from_utf8_lossy(field).to_string())
             .filter(|path| !is_ignored(path, &settings.project_ignore_patterns))
             .map(|path| {
-                let token_count = self.estimate_project_tokens(&path);
+                let token_count = self.estimate_project_tokens_by_size(&path);
+                ProjectFile {
+                    id: FileId {
+                        repo_id: self.repo_id.clone(),
+                        path: path.clone(),
+                    },
+                    is_diff_file: diff_paths.contains(&path),
+                    token_count,
+                    token_label: format_tokens(token_count),
+                    path,
+                }
+            })
+            .collect();
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    pub fn project_files_for_rev_with_settings(
+        &self,
+        diff_paths: &BTreeSet<String>,
+        rev: &str,
+        settings: &ReviewSettings,
+    ) -> Result<Vec<ProjectFile>> {
+        let output = self.run_bytes(["ls-tree", "-r", "-z", "-l", rev])?;
+        let mut files: Vec<ProjectFile> = output
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+            .filter_map(|field| parse_ls_tree_record(&String::from_utf8_lossy(field)))
+            .filter(|(path, _)| !is_ignored(path, &settings.project_ignore_patterns))
+            .map(|(path, bytes)| {
+                let token_count = estimate_tokens_by_bytes(bytes);
                 ProjectFile {
                     id: FileId {
                         repo_id: self.repo_id.clone(),
@@ -582,16 +618,15 @@ impl GitClient {
                 &file_id.path
             };
             self.show_file_limited(rev, preview_path)
+        } else if let Some(resolved) = resolved {
+            self.show_file_limited(&resolved.right_rev, &file_id.path)
         } else {
             self.read_worktree_file_limited(&file_id.path)
-                .or_else(|_| {
-                    let Some(resolved) = resolved else {
-                        return Err(ReviewError::Git(format!(
-                            "file is not available in worktree: {}",
-                            file_id.path
-                        )));
-                    };
-                    Ok(self.show_file_limited(&resolved.right_rev, &file_id.path))
+                .map_err(|_| {
+                    ReviewError::Git(format!(
+                        "file is not available in worktree: {}",
+                        file_id.path
+                    ))
                 })?
         };
         let content = content.unwrap_or_default();
@@ -660,9 +695,10 @@ impl GitClient {
         estimate_tokens(&content)
     }
 
-    fn estimate_project_tokens(&self, path: &str) -> u32 {
-        let content = self.read_worktree_file(path).unwrap_or_default();
-        estimate_tokens(&content)
+    fn estimate_project_tokens_by_size(&self, path: &str) -> u32 {
+        std::fs::metadata(self.root.join(path))
+            .map(|metadata| estimate_tokens_by_bytes(metadata.len()))
+            .unwrap_or_default()
     }
 
     fn show_file_limited(&self, rev: &str, path: &str) -> (Option<String>, bool) {
@@ -688,6 +724,23 @@ impl GitClient {
         &self,
         resolved: &ResolvedDiffSpec,
         instruction: &str,
+        diff_files: &[FileChange],
+        context_paths: &[String],
+    ) -> Result<String> {
+        self.build_review_prompt_with_template(
+            resolved,
+            instruction,
+            default_prompt_template(),
+            diff_files,
+            context_paths,
+        )
+    }
+
+    pub fn build_review_prompt_with_template(
+        &self,
+        resolved: &ResolvedDiffSpec,
+        instruction: &str,
+        template_body: &str,
         diff_files: &[FileChange],
         context_paths: &[String],
     ) -> Result<String> {
@@ -721,8 +774,7 @@ impl GitClient {
             context_xml.push_str("<supplementary_files>\n");
             for path in context_paths {
                 let content = self
-                    .read_worktree_file(path)
-                    .or_else(|_| self.show_file(&resolved.right_rev, path))
+                    .show_file(&resolved.right_rev, path)
                     .unwrap_or_default();
                 context_xml.push_str(&format!(
                     "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
@@ -746,40 +798,16 @@ impl GitClient {
             .collect::<Vec<_>>()
             .join("\n");
 
-        Ok(format!(
-            r#"<instructions>
-{instruction}
-</instructions>
-
-<context>
-    <diff>
-        <mode>{mode:?}</mode>
-        <base branch="{base_branch}" rev="{base_sha}" />
-        <compare branch="{compare_branch}" rev="{compare_sha}" />
-        <left_rev>{left_rev}</left_rev>
-        <right_rev>{right_rev}</right_rev>
-    </diff>
-    <directory_structure>
-{directory_structure}
-    </directory_structure>
-    {context_xml}
-</context>
-
-<files>
-{files_xml}
-</files>"#,
-            instruction = escape_xml(instruction),
-            mode = resolved.spec.mode,
-            base_branch = escape_xml(&resolved.spec.base.branch),
-            base_sha = escape_xml(&resolved.base_sha),
-            compare_branch = escape_xml(&resolved.spec.compare.branch),
-            compare_sha = escape_xml(&resolved.compare_sha),
-            left_rev = escape_xml(&resolved.left_rev),
-            right_rev = escape_xml(&resolved.right_rev),
-            directory_structure = directory_structure,
-            context_xml = context_xml,
-            files_xml = files_xml,
-        ))
+        render_prompt_template(
+            template_body,
+            &PromptTemplateParts {
+                instructions: escape_xml(instruction),
+                comparison: comparison_xml(resolved),
+                directory_structure,
+                supplementary_files: context_xml,
+                changed_files: files_xml,
+            },
+        )
     }
 
     fn verify_commit(&self, rev: &str) -> Result<String> {
@@ -789,11 +817,6 @@ impl GitClient {
 
     fn show_file(&self, rev: &str, path: &str) -> Result<String> {
         self.run(["show", &format!("{rev}:{path}")])
-    }
-
-    fn read_worktree_file(&self, relative_path: &str) -> Result<String> {
-        let path = self.root.join(relative_path);
-        Ok(String::from_utf8_lossy(&std::fs::read(path)?).to_string())
     }
 
     fn run<I, S>(&self, args: I) -> Result<String>
@@ -1001,6 +1024,15 @@ pub fn estimate_tokens(text: &str) -> u32 {
     }
 }
 
+pub fn estimate_tokens_by_bytes(bytes: u64) -> u32 {
+    if bytes == 0 {
+        0
+    } else {
+        let tokens = bytes.div_ceil(4);
+        u32::try_from(tokens).unwrap_or(u32::MAX).max(1)
+    }
+}
+
 pub fn format_tokens(count: u32) -> String {
     if count >= 1_000 {
         let shortened = (count as f64) / 1_000.0;
@@ -1017,6 +1049,72 @@ pub fn format_tokens(count: u32) -> String {
 
 fn non_empty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
+}
+
+fn parse_ls_tree_record(record: &str) -> Option<(String, u64)> {
+    let (metadata, path) = record.split_once('\t')?;
+    let size = metadata.split_whitespace().nth(3)?.parse().unwrap_or(0);
+    Some((path.to_string(), size))
+}
+
+struct PromptTemplateParts {
+    instructions: String,
+    comparison: String,
+    directory_structure: String,
+    supplementary_files: String,
+    changed_files: String,
+}
+
+pub fn default_prompt_template() -> &'static str {
+    r#"<instructions>
+{{instructions}}
+</instructions>
+
+<context>
+{{comparison}}
+    <directory_structure>
+{{directory_structure}}
+    </directory_structure>
+    {{supplementary_files}}
+</context>
+
+<files>
+{{changed_files}}
+</files>"#
+}
+
+fn render_prompt_template(template_body: &str, parts: &PromptTemplateParts) -> Result<String> {
+    if !template_body.contains("{{changed_files}}") {
+        return Err(ReviewError::Template(
+            "template must include {{changed_files}}".to_string(),
+        ));
+    }
+
+    Ok(template_body
+        .replace("{{instructions}}", &parts.instructions)
+        .replace("{{comparison}}", &parts.comparison)
+        .replace("{{directory_structure}}", &parts.directory_structure)
+        .replace("{{supplementary_files}}", &parts.supplementary_files)
+        .replace("{{changed_files}}", &parts.changed_files))
+}
+
+fn comparison_xml(resolved: &ResolvedDiffSpec) -> String {
+    format!(
+        r#"    <diff>
+        <mode>{mode:?}</mode>
+        <base branch="{base_branch}" rev="{base_sha}" />
+        <compare branch="{compare_branch}" rev="{compare_sha}" />
+        <left_rev>{left_rev}</left_rev>
+        <right_rev>{right_rev}</right_rev>
+    </diff>"#,
+        mode = resolved.spec.mode,
+        base_branch = escape_xml(&resolved.spec.base.branch),
+        base_sha = escape_xml(&resolved.base_sha),
+        compare_branch = escape_xml(&resolved.spec.compare.branch),
+        compare_sha = escape_xml(&resolved.compare_sha),
+        left_rev = escape_xml(&resolved.left_rev),
+        right_rev = escape_xml(&resolved.right_rev),
+    )
 }
 
 fn escape_xml(value: &str) -> String {
@@ -1343,6 +1441,97 @@ mod tests {
         assert!(preview.is_too_large);
         assert_eq!(preview.content, "");
         assert_eq!(preview.token_count, 0);
+    }
+
+    #[test]
+    fn project_files_for_rev_use_source_tree_not_worktree() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("source.txt"), "source\n").unwrap();
+        fs::write(repo.path().join("sized.txt"), "12345678").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "source tree"]);
+        let source_rev = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+        fs::write(repo.path().join("worktree-only.txt"), "dirty\n").unwrap();
+        fs::write(repo.path().join("sized.txt"), "x".repeat(400)).unwrap();
+        let client = repo.client();
+
+        let files = client
+            .project_files_for_rev_with_settings(
+                &BTreeSet::new(),
+                &source_rev,
+                &ReviewSettings::default(),
+            )
+            .unwrap();
+        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        let sized = files.iter().find(|file| file.path == "sized.txt").unwrap();
+
+        assert!(paths.contains(&"source.txt"));
+        assert!(!paths.contains(&"worktree-only.txt"));
+        assert_eq!(sized.token_count, estimate_tokens_by_bytes(8));
+    }
+
+    #[test]
+    fn prompt_context_uses_source_revision_not_dirty_worktree() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("context.txt"), "source context\n").unwrap();
+        fs::write(repo.path().join("change.txt"), "source change\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "source context"]);
+        fs::write(repo.path().join("context.txt"), "dirty context\n").unwrap();
+        let client = repo.client();
+        let summary = client
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+        let diff_files = summary.files.clone();
+
+        let prompt = client
+            .build_review_prompt(
+                &summary.resolved,
+                "Review.",
+                &diff_files,
+                &["context.txt".to_string()],
+            )
+            .unwrap();
+
+        assert!(prompt.contains("source context"));
+        assert!(!prompt.contains("dirty context"));
+    }
+
+    #[test]
+    fn prompt_template_replaces_placeholders_and_requires_changed_files() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("change.txt"), "source change\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "source change"]);
+        let client = repo.client();
+        let summary = client
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+        let diff_files = summary.files.clone();
+
+        let prompt = client
+            .build_review_prompt_with_template(
+                &summary.resolved,
+                "Extra instruction.",
+                "I={{instructions}}\nF={{changed_files}}",
+                &diff_files,
+                &[],
+            )
+            .unwrap();
+        let invalid = client.build_review_prompt_with_template(
+            &summary.resolved,
+            "Extra instruction.",
+            "{{instructions}}",
+            &diff_files,
+            &[],
+        );
+
+        assert!(prompt.contains("Extra instruction."));
+        assert!(prompt.contains("change.txt"));
+        assert!(invalid.is_err());
     }
 
     #[test]

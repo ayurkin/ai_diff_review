@@ -22,6 +22,8 @@ export type RefInfo = {
   target: string;
   upstream?: string;
   lastCommitDate?: string;
+  lastCommitTimestamp?: number;
+  author?: string;
   subject?: string;
   kind: "local" | "remote";
 };
@@ -185,11 +187,15 @@ export function updateSelection(repoId: string, op: SelectionOp) {
   return invoke<SelectionSnapshot>("update_selection", { repoId, op });
 }
 
-export function buildReviewContext(repoId: string, instruction: string) {
+export function buildReviewContext(repoId: string, instruction: string, templateBody?: string) {
   return invoke<ContextBuildResult>("build_review_context", {
     repoId,
-    options: { instruction },
+    options: { instruction, templateBody },
   });
+}
+
+export function savePromptToFile(path: string, prompt: string) {
+  return invoke<void>("save_prompt_to_file", { path, prompt });
 }
 
 export function fileKey(id: FileId) {

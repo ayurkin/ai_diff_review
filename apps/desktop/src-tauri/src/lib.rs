@@ -5,6 +5,7 @@ use review_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -29,6 +30,7 @@ struct ProjectFileQuery {
 #[serde(rename_all = "camelCase")]
 struct BuildReviewContextOptions {
     instruction: String,
+    template_body: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,7 +56,7 @@ struct ContextBuildResult {
 }
 
 #[tauri::command]
-fn open_repo(path: String, state: tauri::State<AppState>) -> Result<RepoOpenResult, String> {
+fn open_repo(path: String, state: tauri::State<'_, AppState>) -> Result<RepoOpenResult, String> {
     let (git, snapshot) = GitClient::open(path).map_err(to_message)?;
     let repo_id = snapshot.repo_id.clone();
     let mut sessions = state.sessions.lock().map_err(lock_message)?;
@@ -72,43 +74,46 @@ fn open_repo(path: String, state: tauri::State<AppState>) -> Result<RepoOpenResu
 }
 
 #[tauri::command]
-fn list_refs(
+async fn list_refs(
     repo_id: String,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<Vec<review_core::RefInfo>, String> {
-    with_session(&state, &repo_id, |session| session.git.list_refs()).map_err(to_message)
+    let git = git_for_session(&state, &repo_id)?;
+    spawn_git(move || git.list_refs()).await
 }
 
 #[tauri::command]
-fn list_commits(
+async fn list_commits(
     repo_id: String,
     rev: String,
     skip: Option<usize>,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<CommitPage, String> {
-    with_session(&state, &repo_id, |session| {
-        session.git.list_commits(&rev, skip.unwrap_or(0), 200)
-    })
-    .map_err(to_message)
+    let git = git_for_session(&state, &repo_id)?;
+    spawn_git(move || git.list_commits(&rev, skip.unwrap_or(0), 200)).await
 }
 
 #[tauri::command]
-fn set_diff_spec(
+async fn set_diff_spec(
     repo_id: String,
     spec: DiffSpec,
     settings: Option<ReviewSettings>,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<DiffSetResult, String> {
+    let (git, previous_diff_paths) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        (session.git.clone(), session.diff_store.diff_paths())
+    };
+    let settings = settings.unwrap_or_default();
+    let summary = spawn_git(move || git.diff_summary_with_settings(spec, &settings)).await?;
+
     let mut sessions = state.sessions.lock().map_err(lock_message)?;
     let session = sessions
         .get_mut(&repo_id)
         .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-    let previous_diff_paths = session.diff_store.diff_paths();
-    let settings = settings.unwrap_or_default();
-    let summary = session
-        .git
-        .diff_summary_with_settings(spec, &settings)
-        .map_err(to_message)?;
     let file_ids: Vec<FileId> = summary.files.iter().map(|file| file.id.clone()).collect();
 
     if session.selection.snapshot().selected.is_empty() {
@@ -134,7 +139,7 @@ fn set_diff_spec(
 #[tauri::command]
 fn list_diff_files(
     repo_id: String,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<Vec<review_core::FileChange>, String> {
     let sessions = state.sessions.lock().map_err(lock_message)?;
     let session = sessions
@@ -148,82 +153,97 @@ fn list_diff_files(
 }
 
 #[tauri::command]
-fn list_project_files(
+async fn list_project_files(
     repo_id: String,
     query: ProjectFileQuery,
     settings: Option<ReviewSettings>,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<Vec<ProjectFile>, String> {
-    let sessions = state.sessions.lock().map_err(lock_message)?;
-    let session = sessions
-        .get(&repo_id)
-        .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-    let diff_paths = session.diff_store.diff_paths();
+    let (git, diff_paths, source_rev) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        (
+            session.git.clone(),
+            session.diff_store.diff_paths(),
+            session
+                .diff_store
+                .summary()
+                .map(|summary| summary.resolved.right_rev.clone()),
+        )
+    };
     let settings = settings.unwrap_or_default();
-    let mut files = session
-        .git
-        .project_files_with_settings(&diff_paths, &settings)
-        .map_err(to_message)?;
-    if let Some(query) = query.query.filter(|value| !value.trim().is_empty()) {
-        let query = query.to_lowercase();
-        files.retain(|file| file.path.to_lowercase().contains(&query));
-    }
-    if let Some(limit) = query.limit {
-        files.truncate(limit);
-    }
-    Ok(files)
+    spawn_git(move || {
+        let mut files = if let Some(source_rev) = source_rev {
+            git.project_files_for_rev_with_settings(&diff_paths, &source_rev, &settings)?
+        } else {
+            git.project_files_with_settings(&diff_paths, &settings)?
+        };
+        if let Some(query) = query.query.filter(|value| !value.trim().is_empty()) {
+            let query = query.to_lowercase();
+            files.retain(|file| file.path.to_lowercase().contains(&query));
+        }
+        if let Some(limit) = query.limit {
+            files.truncate(limit);
+        }
+        Ok(files)
+    })
+    .await
 }
 
 #[tauri::command]
-fn load_file_diff(
+async fn load_file_diff(
     repo_id: String,
     file_id: FileId,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<FileDiff, String> {
-    let sessions = state.sessions.lock().map_err(lock_message)?;
-    let session = sessions
-        .get(&repo_id)
-        .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-    let summary = session
-        .diff_store
-        .summary()
-        .ok_or_else(|| "diff spec is not loaded".to_string())?;
-    let file = session
-        .diff_store
-        .file_by_path(&file_id.path)
-        .ok_or_else(|| format!("file is not part of current diff: {}", file_id.path))?;
-    session
-        .git
-        .file_diff(&summary.resolved, &file)
-        .map_err(to_message)
+    let (git, resolved, file) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        let summary = session
+            .diff_store
+            .summary()
+            .ok_or_else(|| "diff spec is not loaded".to_string())?;
+        let file = session
+            .diff_store
+            .file_by_path(&file_id.path)
+            .ok_or_else(|| format!("file is not part of current diff: {}", file_id.path))?;
+        (session.git.clone(), summary.resolved.clone(), file)
+    };
+    spawn_git(move || git.file_diff(&resolved, &file)).await
 }
 
 #[tauri::command]
-fn load_file_preview(
+async fn load_file_preview(
     repo_id: String,
     file_id: FileId,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<FilePreview, String> {
-    let sessions = state.sessions.lock().map_err(lock_message)?;
-    let session = sessions
-        .get(&repo_id)
-        .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-    let file = session.diff_store.file_by_path(&file_id.path);
-    let resolved = session
-        .diff_store
-        .summary()
-        .map(|summary| &summary.resolved);
-    session
-        .git
-        .file_preview(resolved, file.as_ref(), &file_id)
-        .map_err(to_message)
+    let (git, file, resolved) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        (
+            session.git.clone(),
+            session.diff_store.file_by_path(&file_id.path),
+            session
+                .diff_store
+                .summary()
+                .map(|summary| summary.resolved.clone()),
+        )
+    };
+    spawn_git(move || git.file_preview(resolved.as_ref(), file.as_ref(), &file_id)).await
 }
 
 #[tauri::command]
 fn update_selection(
     repo_id: String,
     op: SelectionOp,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<SelectionSnapshot, String> {
     let mut sessions = state.sessions.lock().map_err(lock_message)?;
     let session = sessions
@@ -235,7 +255,7 @@ fn update_selection(
 #[tauri::command]
 fn selection_snapshot(
     repo_id: String,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<SelectionSnapshot, String> {
     let sessions = state.sessions.lock().map_err(lock_message)?;
     let session = sessions
@@ -245,52 +265,86 @@ fn selection_snapshot(
 }
 
 #[tauri::command]
-fn build_review_context(
+async fn build_review_context(
     repo_id: String,
     options: BuildReviewContextOptions,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<ContextBuildResult, String> {
-    let sessions = state.sessions.lock().map_err(lock_message)?;
-    let session = sessions
-        .get(&repo_id)
-        .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-    let summary = session
-        .diff_store
-        .summary()
-        .ok_or_else(|| "diff spec is not loaded".to_string())?;
-    let selected_paths = session.selection.selected_paths();
-    let diff_paths = session.diff_store.diff_paths();
-    let (selected_diff_paths, context_paths) = split_selected_paths(selected_paths, &diff_paths);
-    let diff_files = session.diff_store.selected_diff_files(&selected_diff_paths);
-    let prompt = session
-        .git
-        .build_review_prompt(
-            &summary.resolved,
-            &options.instruction,
-            &diff_files,
-            &context_paths,
+    let (git, resolved, diff_files, context_paths) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        let summary = session
+            .diff_store
+            .summary()
+            .ok_or_else(|| "diff spec is not loaded".to_string())?;
+        let selected_paths = session.selection.selected_paths();
+        let diff_paths = session.diff_store.diff_paths();
+        let (selected_diff_paths, context_paths) =
+            split_selected_paths(selected_paths, &diff_paths);
+        let diff_files = session.diff_store.selected_diff_files(&selected_diff_paths);
+        (
+            session.git.clone(),
+            summary.resolved.clone(),
+            diff_files,
+            context_paths,
         )
-        .map_err(to_message)?;
+    };
+    let diff_file_count = diff_files.len();
+    let context_file_count = context_paths.len();
+    let instruction = options.instruction;
+    let prompt = if let Some(template_body) = options.template_body {
+        spawn_git(move || {
+            git.build_review_prompt_with_template(
+                &resolved,
+                &instruction,
+                &template_body,
+                &diff_files,
+                &context_paths,
+            )
+        })
+        .await?
+    } else {
+        spawn_git(move || {
+            git.build_review_prompt(&resolved, &instruction, &diff_files, &context_paths)
+        })
+        .await?
+    };
     Ok(ContextBuildResult {
         prompt,
-        diff_file_count: diff_files.len(),
-        context_file_count: context_paths.len(),
+        diff_file_count,
+        context_file_count,
     })
 }
 
-fn with_session<T>(
-    state: &tauri::State<AppState>,
-    repo_id: &str,
-    f: impl FnOnce(&RepoSession) -> review_core::Result<T>,
-) -> review_core::Result<T> {
-    let sessions = state
-        .sessions
-        .lock()
-        .map_err(|_| review_core::ReviewError::Git("app state lock poisoned".to_string()))?;
-    let session = sessions.get(repo_id).ok_or_else(|| {
-        review_core::ReviewError::Git(format!("repo session not found: {repo_id}"))
-    })?;
-    f(session)
+#[tauri::command]
+async fn save_prompt_to_file(path: String, prompt: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(PathBuf::from(path), prompt))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(to_message)
+}
+
+fn git_for_session(state: &tauri::State<'_, AppState>, repo_id: &str) -> Result<GitClient, String> {
+    let sessions = state.sessions.lock().map_err(lock_message)?;
+    Ok(sessions
+        .get(repo_id)
+        .ok_or_else(|| format!("repo session not found: {repo_id}"))?
+        .git
+        .clone())
+}
+
+async fn spawn_git<T>(
+    f: impl FnOnce() -> review_core::Result<T> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(to_message)
 }
 
 fn lock_message<T>(_: T) -> String {
@@ -320,7 +374,8 @@ pub fn run() {
             load_file_preview,
             update_selection,
             selection_snapshot,
-            build_review_context
+            build_review_context,
+            save_prompt_to_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

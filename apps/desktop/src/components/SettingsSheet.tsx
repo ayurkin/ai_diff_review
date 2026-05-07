@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 import type { DesktopSettings, PatternEntry } from "@/lib/settings";
-import { makePattern, normalizeSettings } from "@/lib/settings";
+import { makePattern, normalizeSettings, resetIgnoreDefaults } from "@/lib/settings";
 
 type SettingsSheetProps = {
   open: boolean;
@@ -41,7 +41,7 @@ export function SettingsSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="settings-sheet">
         <SheetHeader>
-          <SheetTitle>Filters & Ignore</SheetTitle>
+          <SheetTitle>Settings</SheetTitle>
           <SheetDescription className="sr-only">
             Active patterns are applied before files reach the review tree.
           </SheetDescription>
@@ -50,13 +50,15 @@ export function SettingsSheet({
         <ScrollArea className="settings-scroll">
           <div className="settings-content">
             <PatternSection
-              title="Diff ignores"
+              title="Changed files ignore"
+              description="Patterns excluded from the changed files tree."
               entries={draft.diffIgnorePatterns}
               onChange={(entries) => setDraft({ ...draft, diffIgnorePatterns: entries })}
             />
             <Separator />
             <PatternSection
-              title="Project ignores"
+              title="Project tree ignore"
+              description="Patterns hidden from the project context tree."
               entries={draft.projectIgnorePatterns}
               onChange={(entries) => setDraft({ ...draft, projectIgnorePatterns: entries })}
             />
@@ -64,8 +66,16 @@ export function SettingsSheet({
         </ScrollArea>
 
         <SheetFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setDraft(resetIgnoreDefaults(draft))}
+          >
+            <RotateCcw size={14} />
+            Reset defaults
+          </Button>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            Close
+            Cancel
           </Button>
           <Button
             type="button"
@@ -85,11 +95,12 @@ export function SettingsSheet({
 
 type PatternSectionProps = {
   title: string;
+  description: string;
   entries: PatternEntry[];
   onChange: (entries: PatternEntry[]) => void;
 };
 
-function PatternSection({ title, entries, onChange }: PatternSectionProps) {
+function PatternSection({ title, description, entries, onChange }: PatternSectionProps) {
   const [newPattern, setNewPattern] = useState("");
 
   function addPattern() {
@@ -104,7 +115,10 @@ function PatternSection({ title, entries, onChange }: PatternSectionProps) {
   return (
     <section className="pattern-section">
       <div className="pattern-section-head">
-        <h3>{title}</h3>
+        <div>
+          <h3>{title}</h3>
+          <p>{description}</p>
+        </div>
         <span>
           {entries.filter((entry) => entry.enabled).length}/{entries.length} active
         </span>

@@ -1,17 +1,21 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   CheckSquare,
   ChevronDown,
   Clipboard,
+  FileDown,
   FolderOpen,
   RefreshCw,
   Search,
   Settings,
+  SlidersHorizontal,
   Square,
   Trash2,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -25,7 +29,6 @@ import {
   type DiffMode,
   type DiffSummary,
   type FileId,
-  type FileStatus,
   fileKey,
   type FileDiff,
   type FilePreview,
@@ -39,22 +42,24 @@ import {
   type RefInfo,
   type RepoSnapshot,
   type SelectionSnapshot,
+  savePromptToFile,
   setDiffSpec,
   updateSelection,
 } from "@/api";
-import { DiffViewer, PreviewViewer } from "@/components/DiffViewer";
+import type { InspectorViewMode } from "@/components/FileInspector";
 import { FileTree } from "@/components/FileTree";
+import { PromptSettingsSheet } from "@/components/PromptSettingsSheet";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { Button } from "@/components/ui/button";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -66,8 +71,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   ToggleGroup,
   ToggleGroupItem,
@@ -88,16 +92,20 @@ import {
 } from "@/lib/fileTree";
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_TEMPLATE_ID,
+  PROMPT_PREVIEW_CHARS,
   type DesktopSettings,
   loadDesktopSettings,
+  normalizeInstruction,
+  type RepoWorkspaceState,
   rememberRepo,
   saveDesktopSettings,
   toReviewSettings,
 } from "@/lib/settings";
 
+const FileInspector = lazy(() => import("@/components/FileInspector"));
+
 type TabKey = "diff" | "project" | "selected";
-type DetailTab = "diff" | "preview" | "prompt";
-type StatusFilter = "all" | FileStatus;
 
 const DEFAULT_INSTRUCTION = "Review changes.";
 const DEFAULT_SIDEBAR_RATIO = 0.36;
@@ -110,10 +118,18 @@ const EMPTY_SELECTION: SelectionSnapshot = {
   revision: 0,
 };
 
+const EMPTY_EXPANDED: Record<TabKey, Set<string>> = {
+  diff: new Set(),
+  project: new Set(),
+  selected: new Set(),
+};
+
 export default function App() {
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [promptSettingsOpen, setPromptSettingsOpen] = useState(false);
+  const [promptPreview, setPromptPreview] = useState("");
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [refs, setRefs] = useState<RefInfo[]>([]);
   const [baseBranch, setBaseBranch] = useState("");
@@ -123,23 +139,27 @@ export default function App() {
   const [baseCommits, setBaseCommits] = useState<CommitInfo[]>([]);
   const [compareCommits, setCompareCommits] = useState<CommitInfo[]>([]);
   const [mode, setMode] = useState<DiffMode>("mergeBase");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [renameDetection, setRenameDetection] = useState(true);
   const [summary, setSummary] = useState<DiffSummary | null>(null);
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>([]);
+  const [projectLoadedForKey, setProjectLoadedForKey] = useState("");
+  const [isProjectLoading, setIsProjectLoading] = useState(false);
   const [selection, setSelection] = useState<SelectionSnapshot>(EMPTY_SELECTION);
   const [activeTab, setActiveTab] = useState<TabKey>("diff");
-  const [detailTab, setDetailTab] = useState<DetailTab>("diff");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [expandedFolders, setExpandedFolders] =
+    useState<Record<TabKey, Set<string>>>(EMPTY_EXPANDED);
   const [openedPath, setOpenedPath] = useState("");
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
+  const [inspectorMode, setInspectorMode] = useState<InspectorViewMode>("diff");
+  const [fileViewModes, setFileViewModes] = useState<Record<string, InspectorViewMode>>({});
   const [isFileLoading, setIsFileLoading] = useState(false);
   const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION);
   const [status, setStatus] = useState("Ready");
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const didAutoOpen = useRef(false);
   const fileLoadSeq = useRef(0);
   const workspaceRef = useRef<HTMLElement | null>(null);
   const splitDragRef = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
@@ -152,6 +172,16 @@ export default function App() {
       setInstruction(nextSettings.lastInstruction || DEFAULT_INSTRUCTION);
       setSidebarWidthPx(clampSidebarWidth(nextSettings.sidebarWidthPx ?? defaultSidebarWidth()));
       setSettingsLoaded(true);
+      if (!didAutoOpen.current) {
+        didAutoOpen.current = true;
+        const lastRepo = nextSettings.lastRepo ?? nextSettings.recentRepos[0];
+        if (lastRepo) {
+          void openRepository(lastRepo, {
+            restoreWorkspace: true,
+            settingsOverride: nextSettings,
+          });
+        }
+      }
     });
   }, []);
 
@@ -177,12 +207,13 @@ export default function App() {
     }
     const timeout = window.setTimeout(() => {
       setSettings((current) => {
-        if (current.lastInstruction === instruction) {
+        const normalized = normalizeInstruction(instruction);
+        if (current.lastInstruction === normalized) {
           return current;
         }
         const nextSettings = {
           ...current,
-          lastInstruction: instruction,
+          lastInstruction: normalized,
         };
         void saveDesktopSettings(nextSettings);
         return nextSettings;
@@ -192,10 +223,8 @@ export default function App() {
   }, [instruction, settingsLoaded]);
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
-  const branchNames = useMemo(
-    () => refs.filter((ref) => ref.kind === "local").map((ref) => ref.name),
-    [refs],
-  );
+  const branchRefs = useMemo(() => refs.filter((ref) => ref.kind === "local"), [refs]);
+  const currentDiffKey = useMemo(() => (summary ? diffKey(summary) : ""), [summary]);
   const selectedSet = useMemo(
     () => new Set(selection.selected.map(fileKey)),
     [selection.selected],
@@ -234,14 +263,11 @@ export default function App() {
     if (activeTab === "selected") {
       return selectedTreeFiles;
     }
-    if (statusFilter === "all") {
-      return diffFiles;
-    }
-    return diffFiles.filter((file) => file.status === statusFilter);
-  }, [activeTab, diffFiles, projectTreeFiles, selectedTreeFiles, statusFilter]);
+    return diffFiles;
+  }, [activeTab, diffFiles, projectTreeFiles, selectedTreeFiles]);
   const treeRows = useMemo(
-    () => buildTreeRows(visibleFiles, expandedFolders, selectedSet, search, staleSet),
-    [expandedFolders, search, selectedSet, staleSet, visibleFiles],
+    () => buildTreeRows(visibleFiles, expandedFolders[activeTab], selectedSet, search, staleSet),
+    [activeTab, expandedFolders, search, selectedSet, staleSet, visibleFiles],
   );
   const selectedTokenTotal = useMemo(
     () =>
@@ -251,15 +277,19 @@ export default function App() {
       ),
     [allFilesByPath, selection.selected],
   );
-  const statusCounts = useMemo(() => {
-    const counts = new Map<StatusFilter, number>([["all", diffFiles.length]]);
-    for (const file of diffFiles) {
-      if (file.status) {
-        counts.set(file.status, (counts.get(file.status) ?? 0) + 1);
-      }
+  const selectedTemplate = useMemo(
+    () =>
+      settings.promptTemplates.find((template) => template.id === settings.selectedTemplateId) ??
+      settings.promptTemplates.find((template) => template.id === DEFAULT_TEMPLATE_ID) ??
+      settings.promptTemplates[0],
+    [settings.promptTemplates, settings.selectedTemplateId],
+  );
+
+  useEffect(() => {
+    if (activeTab === "project") {
+      void loadProjectFilesForCurrentDiff();
     }
-    return counts;
-  }, [diffFiles]);
+  }, [activeTab, currentDiffKey]);
 
   async function handleChooseRepository() {
     setError("");
@@ -280,13 +310,20 @@ export default function App() {
     }
   }
 
-  async function openRepository(path: string) {
+  async function openRepository(
+    path: string,
+    options: { restoreWorkspace?: boolean; settingsOverride?: DesktopSettings } = {},
+  ) {
+    const sourceSettings = options.settingsOverride ?? settings;
     setIsBusy(true);
     setError("");
     setStatus("Opening repository");
     try {
       const opened = await openRepo(path);
-      const nextSettings = rememberRepo(settings, opened.snapshot.root);
+      const nextSettings = rememberRepo(sourceSettings, opened.snapshot.root);
+      const workspace = options.restoreWorkspace
+        ? nextSettings.workspacesByRepo[opened.snapshot.root]
+        : undefined;
       setSettings(nextSettings);
       await saveDesktopSettings(nextSettings);
       setRepo(opened.snapshot);
@@ -294,35 +331,49 @@ export default function App() {
       setOpenedPath("");
       setFileDiff(null);
       setFilePreview(null);
-      setDetailTab("diff");
+      setInspectorMode("diff");
+      setProjectFiles([]);
+      setProjectLoadedForKey("");
 
       const nextRefs = await listRefs(opened.snapshot.repoId);
       setRefs(nextRefs);
-      const locals = nextRefs
-        .filter((ref) => ref.kind === "local")
-        .map((ref) => ref.name);
-      const nextBase = chooseBaseBranch(locals);
-      const nextCompare =
+      const locals = nextRefs.filter((ref) => ref.kind === "local").map((ref) => ref.name);
+      const fallbackTarget = chooseBaseBranch(locals);
+      const fallbackSource =
         opened.snapshot.currentBranch && locals.includes(opened.snapshot.currentBranch)
           ? opened.snapshot.currentBranch
-          : locals.find((name) => name !== nextBase) ?? nextBase;
+          : locals.find((name) => name !== fallbackTarget) ?? fallbackTarget;
+      const nextBase = validBranch(workspace?.targetBranch, locals) ?? fallbackTarget;
+      const nextCompare = validBranch(workspace?.sourceBranch, locals) ?? fallbackSource;
+      const nextMode = workspace?.comparisonMode ?? mode;
+
+      const [targetCommits, sourceCommits] = await Promise.all([
+        listCommits(opened.snapshot.repoId, nextBase),
+        listCommits(opened.snapshot.repoId, nextCompare),
+      ]);
+      const nextBaseCommit = validCommit(workspace?.targetCommit, targetCommits.commits);
+      const nextCompareCommit = validCommit(workspace?.sourceCommit, sourceCommits.commits);
 
       setBaseBranch(nextBase);
       setCompareBranch(nextCompare);
-      setBaseCommit("");
-      setCompareCommit("");
-      await Promise.all([
-        loadCommitOptions(opened.snapshot.repoId, nextBase, "base"),
-        loadCommitOptions(opened.snapshot.repoId, nextCompare, "compare"),
-      ]);
+      setBaseCommit(nextBaseCommit);
+      setCompareCommit(nextCompareCommit);
+      setBaseCommits(targetCommits.commits);
+      setCompareCommits(sourceCommits.commits);
+      setMode(nextMode);
+      setActiveTab(workspace?.activeList ?? "diff");
+      setFileViewModes(workspace?.fileViewModeByPath ?? {});
       await refreshDiff(
         opened.snapshot.repoId,
         nextBase,
         nextCompare,
-        "",
-        "",
-        mode,
+        nextBaseCommit,
+        nextCompareCommit,
+        nextMode,
+        renameDetection,
         toReviewSettings(nextSettings),
+        workspace?.openedPath,
+        workspace,
       );
       setStatus(`Opened ${opened.snapshot.root}`);
     } catch (caught) {
@@ -344,7 +395,7 @@ export default function App() {
       } else {
         setCompareCommits([]);
       }
-      return;
+      return [];
     }
     const page = await listCommits(repoId, branch);
     if (side === "base") {
@@ -352,6 +403,7 @@ export default function App() {
     } else {
       setCompareCommits(page.commits);
     }
+    return page.commits;
   }
 
   async function refreshCurrentDiff() {
@@ -368,6 +420,7 @@ export default function App() {
         baseCommit,
         compareCommit,
         mode,
+        renameDetection,
         reviewSettings,
         openedPath,
       );
@@ -386,8 +439,10 @@ export default function App() {
     baseSha: string,
     compareSha: string,
     nextMode: DiffMode,
+    nextRenameDetection = renameDetection,
     activeSettings = reviewSettings,
     preferredPath = openedPath,
+    restoreWorkspace?: RepoWorkspaceState,
   ) {
     if (!base || !compare) {
       return;
@@ -398,50 +453,107 @@ export default function App() {
         base: { branch: base, commit: baseSha || undefined },
         compare: { branch: compare, commit: compareSha || undefined },
         mode: nextMode,
-        renameDetection: true,
+        renameDetection: nextRenameDetection,
       },
       activeSettings,
     );
+    let nextSelection = diffResult.selection;
+    const key = diffKey(diffResult.summary);
+    const restoredPaths = restoreWorkspace?.selectedPathsByDiffKey?.[key];
+    if (restoredPaths) {
+      await updateSelection(repoId, { type: "clear" });
+      nextSelection = restoredPaths.length
+        ? await updateSelection(repoId, {
+            type: "setMany",
+            fileIds: restoredPaths.map((path) => ({ repoId, path })),
+            selected: true,
+          })
+        : await updateSelection(repoId, { type: "clear" });
+    }
     setSummary(diffResult.summary);
-    setSelection(diffResult.selection);
-    const files = await listProjectFiles(repoId, undefined, undefined, activeSettings);
-    setProjectFiles(files);
+    setSelection(nextSelection);
+    setProjectFiles([]);
+    setProjectLoadedForKey("");
 
     const nextOpen =
       diffResult.summary.files.find((file) => file.path === preferredPath) ??
       diffResult.summary.files[0];
-    setExpandedFolders(defaultExpandedFolders(diffResult.summary.files.map((file) => file.path)));
+    setExpandedForTab("diff", defaultExpandedForDiff(diffResult.summary.files.map((file) => file.path)));
     if (nextOpen) {
-      await loadFileDetails(repoId, diffToTreeFile(nextOpen), "diff");
+      const treeFile = diffToTreeFile(nextOpen);
+      const restoredMode = restoreWorkspace?.fileViewModeByPath?.[nextOpen.path] ?? "diff";
+      await loadFileDetails(repoId, treeFile, restoredMode);
+      persistWorkspace(
+        {
+          targetBranch: base,
+          sourceBranch: compare,
+          targetCommit: baseSha || undefined,
+          sourceCommit: compareSha || undefined,
+          comparisonMode: nextMode,
+          openedPath: nextOpen.path,
+        },
+        nextSelection,
+        diffResult.summary,
+      );
     } else {
       fileLoadSeq.current += 1;
       setFileDiff(null);
       setFilePreview(null);
       setOpenedPath("");
       setIsFileLoading(false);
-      setDetailTab("diff");
+      setInspectorMode("diff");
     }
   }
 
-  async function loadFileDetails(repoId: string, file: TreeFile, nextTab?: DetailTab) {
+  async function loadProjectFilesForCurrentDiff() {
+    if (!repo || !summary || !currentDiffKey || projectLoadedForKey === currentDiffKey) {
+      return;
+    }
+    setIsProjectLoading(true);
+    try {
+      const files = await listProjectFiles(repo.repoId, undefined, undefined, reviewSettings);
+      setProjectFiles(files);
+      setProjectLoadedForKey(currentDiffKey);
+      setExpandedForTab("project", defaultExpandedForDiff(files.map((file) => file.path)));
+    } catch (caught) {
+      setError(String(caught));
+    } finally {
+      setIsProjectLoading(false);
+    }
+  }
+
+  async function loadFileDetails(
+    repoId: string,
+    file: TreeFile,
+    nextMode?: InspectorViewMode,
+  ) {
     const requestId = fileLoadSeq.current + 1;
     fileLoadSeq.current = requestId;
     const openingDiff = file.isDiffFile;
+    const resolvedMode = nextMode ?? fileViewModes[file.path] ?? (openingDiff ? "diff" : "content");
     setOpenedPath(file.path);
+    setInspectorMode(resolvedMode);
     setIsFileLoading(true);
     setError("");
-    setDetailTab(nextTab ?? (file.isDiffFile ? "diff" : "preview"));
+    if (openingDiff) {
+      setFilePreview(null);
+    } else {
+      setFileDiff(null);
+    }
     try {
       if (openingDiff) {
-        const [diff, preview] = await Promise.all([
-          loadFileDiff(repoId, file.id),
-          loadFilePreview(repoId, file.id),
-        ]);
+        const diff = await loadFileDiff(repoId, file.id);
         if (fileLoadSeq.current !== requestId) {
           return;
         }
         setFileDiff(diff);
-        setFilePreview(preview);
+        if (resolvedMode === "result") {
+          const preview = await loadFilePreview(repoId, file.id);
+          if (fileLoadSeq.current !== requestId) {
+            return;
+          }
+          setFilePreview(preview);
+        }
       } else {
         const preview = await loadFilePreview(repoId, file.id);
         if (fileLoadSeq.current !== requestId) {
@@ -449,6 +561,7 @@ export default function App() {
         }
         setFilePreview(preview);
       }
+      persistWorkspace({ openedPath: file.path }, selection);
     } catch (caught) {
       if (fileLoadSeq.current === requestId) {
         if (openingDiff) {
@@ -459,6 +572,26 @@ export default function App() {
       }
     } finally {
       if (fileLoadSeq.current === requestId) {
+        setIsFileLoading(false);
+      }
+    }
+  }
+
+  async function handleInspectorModeChange(nextMode: InspectorViewMode) {
+    if (!repo || !openedPath) {
+      return;
+    }
+    setInspectorMode(nextMode);
+    const nextModes = { ...fileViewModes, [openedPath]: nextMode };
+    setFileViewModes(nextModes);
+    persistWorkspace({ fileViewModeByPath: nextModes }, selection);
+    if (nextMode === "result" && fileDiff && !filePreview) {
+      setIsFileLoading(true);
+      try {
+        setFilePreview(await loadFilePreview(repo.repoId, fileDiff.file.id));
+      } catch (caught) {
+        setError(String(caught));
+      } finally {
         setIsFileLoading(false);
       }
     }
@@ -476,9 +609,12 @@ export default function App() {
       return;
     }
     const previous = selection;
-    setSelection(toggleSnapshot(selection, id));
+    const optimistic = toggleSnapshot(selection, id);
+    setSelection(optimistic);
     try {
-      setSelection(await updateSelection(repo.repoId, { type: "toggle", fileId: id }));
+      const nextSelection = await updateSelection(repo.repoId, { type: "toggle", fileId: id });
+      setSelection(nextSelection);
+      persistWorkspace({}, nextSelection);
     } catch (caught) {
       setSelection(previous);
       setError(String(caught));
@@ -490,13 +626,13 @@ export default function App() {
       return;
     }
     try {
-      setSelection(
-        await updateSelection(repo.repoId, {
-          type: "setMany",
-          fileIds: ids,
-          selected,
-        }),
-      );
+      const nextSelection = await updateSelection(repo.repoId, {
+        type: "setMany",
+        fileIds: ids,
+        selected,
+      });
+      setSelection(nextSelection);
+      persistWorkspace({}, nextSelection);
     } catch (caught) {
       setError(String(caught));
     }
@@ -511,18 +647,26 @@ export default function App() {
     if (!repo) {
       return;
     }
-    setSelection(await updateSelection(repo.repoId, { type: "clear" }));
+    const nextSelection = await updateSelection(repo.repoId, { type: "clear" });
+    setSelection(nextSelection);
+    persistWorkspace({}, nextSelection);
+  }
+
+  async function buildPrompt(instructionValue = instruction, templateBody = selectedTemplate?.body) {
+    if (!repo || selection.selected.length === 0) {
+      return null;
+    }
+    return buildReviewContext(repo.repoId, instructionValue, templateBody);
   }
 
   async function handleCopyPrompt() {
-    if (!repo || selection.selected.length === 0) {
-      return;
-    }
     setIsBusy(true);
     setError("");
     try {
-      const result = await buildReviewContext(repo.repoId, instruction);
-      setDetailTab("prompt");
+      const result = await buildPrompt();
+      if (!result) {
+        return;
+      }
       await copyText(result.prompt);
       setStatus(
         `Copied prompt: ${result.diffFileCount} diff files, ${result.contextFileCount} context files`,
@@ -531,6 +675,44 @@ export default function App() {
       setError(String(caught));
     } finally {
       setIsBusy(false);
+    }
+  }
+
+  async function handleSavePrompt() {
+    setIsBusy(true);
+    setError("");
+    try {
+      const result = await buildPrompt();
+      if (!result) {
+        return;
+      }
+      const path = await saveDialog({
+        title: "Save Prompt",
+        defaultPath: "ai-review-prompt.txt",
+        filters: [{ name: "Text", extensions: ["txt", "md"] }],
+      });
+      if (!path) {
+        return;
+      }
+      await savePromptToFile(path, result.prompt);
+      setStatus(`Saved prompt to ${path}`);
+    } catch (caught) {
+      setError(String(caught));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handlePreviewPrompt(nextSettings: DesktopSettings, nextInstruction: string) {
+    setError("");
+    try {
+      const template = nextSettings.promptTemplates.find(
+        (candidate) => candidate.id === nextSettings.selectedTemplateId,
+      );
+      const result = await buildPrompt(nextInstruction, template?.body);
+      setPromptPreview(result?.prompt.slice(0, PROMPT_PREVIEW_CHARS) ?? "");
+    } catch (caught) {
+      setError(String(caught));
     }
   }
 
@@ -557,6 +739,7 @@ export default function App() {
       nextBaseCommit,
       nextCompareCommit,
       mode,
+      renameDetection,
     );
   }
 
@@ -583,11 +766,12 @@ export default function App() {
       nextBaseCommit,
       nextCompareCommit,
       nextMode,
+      renameDetection,
     );
   }
 
   async function handleModeChange(value: string) {
-    if (!value) {
+    if (!value || (value !== "mergeBase" && value !== "exact")) {
       return;
     }
     const nextMode = value as DiffMode;
@@ -600,13 +784,13 @@ export default function App() {
         baseCommit,
         compareCommit,
         nextMode,
+        renameDetection,
       );
     }
   }
 
-  async function handleSaveSettings(nextSettings: DesktopSettings) {
-    setSettings(nextSettings);
-    await saveDesktopSettings(nextSettings);
+  async function handleRenameDetectionChange(enabled: boolean) {
+    setRenameDetection(enabled);
     if (repo) {
       await refreshDiff(
         repo.repoId,
@@ -615,11 +799,94 @@ export default function App() {
         baseCommit,
         compareCommit,
         mode,
+        enabled,
+      );
+    }
+  }
+
+  async function handleSaveSettings(nextSettings: DesktopSettings) {
+    setSettings(nextSettings);
+    await saveDesktopSettings(nextSettings);
+    setProjectLoadedForKey("");
+    if (repo) {
+      await refreshDiff(
+        repo.repoId,
+        baseBranch,
+        compareBranch,
+        baseCommit,
+        compareCommit,
+        mode,
+        renameDetection,
         toReviewSettings(nextSettings),
         openedPath,
       );
       setStatus("Filters saved");
     }
+  }
+
+  async function handleSavePromptSettings(
+    nextSettings: DesktopSettings,
+    nextInstruction: string,
+  ) {
+    const normalizedInstruction = normalizeInstruction(nextInstruction);
+    const updatedSettings = {
+      ...nextSettings,
+      lastInstruction: normalizedInstruction,
+    };
+    setSettings(updatedSettings);
+    setInstruction(normalizedInstruction);
+    await saveDesktopSettings(updatedSettings);
+    setStatus("Prompt settings saved");
+  }
+
+  function handleActiveTabChange(value: string) {
+    const nextTab = value as TabKey;
+    setActiveTab(nextTab);
+    persistWorkspace({ activeList: nextTab }, selection);
+  }
+
+  function setExpandedForTab(tab: TabKey, folders: Set<string>) {
+    setExpandedFolders((current) => ({ ...current, [tab]: folders }));
+  }
+
+  function persistWorkspace(
+    patch: Partial<RepoWorkspaceState>,
+    nextSelection = selection,
+    nextSummary = summary,
+  ) {
+    if (!repo) {
+      return;
+    }
+    setSettings((current) => {
+      const existing = current.workspacesByRepo[repo.root] ?? { repoPath: repo.root };
+      const selectedPathsByDiffKey = { ...(existing.selectedPathsByDiffKey ?? {}) };
+      if (nextSummary) {
+        selectedPathsByDiffKey[diffKey(nextSummary)] = nextSelection.selected.map((id) => id.path);
+      }
+      const nextWorkspace: RepoWorkspaceState = {
+        ...existing,
+        repoPath: repo.root,
+        targetBranch: baseBranch,
+        sourceBranch: compareBranch,
+        targetCommit: baseCommit || undefined,
+        sourceCommit: compareCommit || undefined,
+        comparisonMode: mode,
+        openedPath,
+        activeList: activeTab,
+        fileViewModeByPath: fileViewModes,
+        selectedPathsByDiffKey,
+        ...patch,
+      };
+      const nextSettings = {
+        ...current,
+        workspacesByRepo: {
+          ...current.workspacesByRepo,
+          [repo.root]: nextWorkspace,
+        },
+      };
+      void saveDesktopSettings(nextSettings);
+      return nextSettings;
+    });
   }
 
   function persistSidebarWidth(width: number) {
@@ -703,7 +970,7 @@ export default function App() {
                 <ChevronDown size={14} />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
+            <DropdownMenuContent align="start" className="recent-menu">
               {settings.recentRepos.map((recent) => (
                 <DropdownMenuItem key={recent} onSelect={() => void openRepository(recent)}>
                   {recent}
@@ -719,6 +986,7 @@ export default function App() {
               type="button"
               size="icon"
               variant="ghost"
+              aria-label="Filters & Ignore"
               onClick={() => setSettingsOpen(true)}
             >
               <Settings size={16} />
@@ -728,71 +996,58 @@ export default function App() {
         </Tooltip>
       </header>
 
-      <section className="compare-bar">
-        <SelectField
-          className="branch-control"
-          label="Base"
-          value={baseBranch}
-          options={branchNames}
-          disabled={!repo}
-          onChange={(value) => void handleBranchChange("base", value)}
-        />
-        <SelectField
-          className="branch-control"
-          label="Compare"
-          value={compareBranch}
-          options={branchNames}
-          disabled={!repo}
-          onChange={(value) => void handleBranchChange("compare", value)}
-        />
-        <label className="mode-control">
-          <span>Mode</span>
-          <ToggleGroup type="single" value={mode} onValueChange={(value) => void handleModeChange(value)}>
-            <ToggleGroupItem value="mergeBase">Review</ToggleGroupItem>
-            <ToggleGroupItem value="exact">Exact</ToggleGroupItem>
-          </ToggleGroup>
-        </label>
-        <span className="sha-chip">
-          {summary ? `${shortSha(summary.resolved.leftRev)} -> ${shortSha(summary.resolved.rightRev)}` : "SHA range"}
-        </span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              disabled={!repo || isBusy}
-              onClick={() => void refreshCurrentDiff()}
-            >
-              <RefreshCw size={15} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Refresh</TooltipContent>
-        </Tooltip>
-        <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-          <CollapsibleTrigger asChild>
-            <Button type="button" variant="outline" disabled={!repo}>
-              Advanced
-              <ChevronDown size={14} />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="advanced-compare">
-            <CommitField
-              label="Base commit"
-              value={baseCommit}
-              commits={baseCommits}
-              disabled={!repo || !baseBranch}
-              onChange={(value) => void handleCommitChange("base", value)}
+      <section className="compare-bar compare-bar-v2">
+        <div className="compare-row">
+          <EndpointField
+            label="Target"
+            branch={baseBranch}
+            commit={baseCommit}
+            refs={branchRefs}
+            commits={baseCommits}
+            disabled={!repo}
+            onBranchChange={(value) => void handleBranchChange("base", value)}
+            onCommitChange={(value) => void handleCommitChange("base", value)}
+          />
+          <EndpointField
+            label="Source"
+            branch={compareBranch}
+            commit={compareCommit}
+            refs={branchRefs}
+            commits={compareCommits}
+            disabled={!repo}
+            onBranchChange={(value) => void handleBranchChange("compare", value)}
+            onCommitChange={(value) => void handleCommitChange("compare", value)}
+          />
+          <div className="compare-actions">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  disabled={!repo || isBusy}
+                  onClick={() => void refreshCurrentDiff()}
+                >
+                  <RefreshCw size={15} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Refresh</TooltipContent>
+            </Tooltip>
+            <OptionsMenu
+              mode={mode}
+              renameDetection={renameDetection}
+              summary={summary}
+              disabled={!repo}
+              onModeChange={(value) => void handleModeChange(value)}
+              onRenameDetectionChange={(value) => void handleRenameDetectionChange(value)}
             />
-            <CommitField
-              label="Compare commit"
-              value={compareCommit}
-              commits={compareCommits}
-              disabled={!repo || !compareBranch}
-              onChange={(value) => void handleCommitChange("compare", value)}
-            />
-          </CollapsibleContent>
-        </Collapsible>
+          </div>
+        </div>
+        <p className="compare-explainer">
+          {mode === "mergeBase"
+            ? "Showing Source changes relative to Target."
+            : "Comparing selected Target and Source revisions directly."}
+        </p>
       </section>
 
       <section className="workspace" ref={workspaceRef} style={workspaceStyle}>
@@ -838,34 +1093,25 @@ export default function App() {
             </div>
           </div>
 
-          <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as TabKey)}>
-            <TabsList className="file-tabs">
-              <TabsTrigger value="diff">Changed {diffFiles.length}</TabsTrigger>
-              <TabsTrigger value="project">Project {projectTreeFiles.length}</TabsTrigger>
-              <TabsTrigger value="selected">Selected {selection.selected.length}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {activeTab === "diff" ? (
-            <div className="status-filters">
-              {(["all", "modified", "added", "deleted", "renamed"] as StatusFilter[]).map(
-                (filter) => (
-                  <Button
-                    key={filter}
-                    type="button"
-                    size="xs"
-                    variant={statusFilter === filter ? "secondary" : "ghost"}
-                    onClick={() => setStatusFilter(filter)}
-                  >
-                    {statusLabel(filter)} {statusCounts.get(filter) ?? 0}
-                  </Button>
-                ),
-              )}
-            </div>
-          ) : null}
+          <ToggleGroup
+            type="single"
+            value={activeTab}
+            onValueChange={(value) => value && handleActiveTabChange(value)}
+            className="file-tabs"
+          >
+            <ToggleGroupItem value="diff">Changed {diffFiles.length}</ToggleGroupItem>
+            <ToggleGroupItem value="project">
+              Project {projectLoadedForKey === currentDiffKey ? projectTreeFiles.length : ""}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="selected">Selected {selection.selected.length}</ToggleGroupItem>
+          </ToggleGroup>
 
           <div className="file-tree-meta">
-            <span>{visibleFiles.length.toLocaleString()} files</span>
+            <span>
+              {isProjectLoading && activeTab === "project"
+                ? "Loading project files"
+                : `${visibleFiles.length.toLocaleString()} files`}
+            </span>
             <span>{countSelectedHere(visibleFiles, selectedSet).toLocaleString()} selected here</span>
           </div>
           <FileTree
@@ -876,13 +1122,13 @@ export default function App() {
             onToggleFolder={(ids, selected) => void handleSetMany(ids, selected)}
             onToggleExpanded={(path) => {
               setExpandedFolders((current) => {
-                const next = new Set(current);
-                if (next.has(path)) {
-                  next.delete(path);
+                const nextSet = new Set(current[activeTab]);
+                if (nextSet.has(path)) {
+                  nextSet.delete(path);
                 } else {
-                  next.add(path);
+                  nextSet.add(path);
                 }
-                return next;
+                return { ...current, [activeTab]: nextSet };
               });
             }}
             onOpen={(file) => void handleOpenFile(file)}
@@ -898,67 +1144,78 @@ export default function App() {
         />
 
         <section className="detail-pane">
-          <Tabs
-            value={detailTab}
-            onValueChange={(value) => setDetailTab(value as DetailTab)}
-            className="detail-tabs"
-          >
-            <div className="detail-tabs-bar">
-              <TabsList className="detail-tabs-list" variant="line">
-                <TabsTrigger value="diff">Diff</TabsTrigger>
-                <TabsTrigger value="preview">Preview</TabsTrigger>
-                <TabsTrigger value="prompt">Prompt</TabsTrigger>
-              </TabsList>
-            </div>
-            <TabsContent value="diff" className="detail-tab-content" forceMount>
-              <DiffViewer
-                diff={fileDiff}
-                selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
-                isLoading={isFileLoading && detailTab === "diff"}
-                onToggleSelected={(id) => void handleToggleFile(id)}
-              />
-            </TabsContent>
-            <TabsContent value="preview" className="detail-tab-content" forceMount>
-              <PreviewViewer
-                preview={filePreview}
-                isLoading={isFileLoading && detailTab === "preview"}
-              />
-            </TabsContent>
-            <TabsContent value="prompt" className="detail-tab-content" forceMount>
-              <section className="prompt-workspace">
-                <div className="prompt-head">
-                  <div>
-                    <h2>Prompt</h2>
-                    <p>
-                      {selection.selected.length} selected · {formatTokens(selectedTokenTotal)} tokens
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    className="primary-action"
-                    disabled={!repo || selection.selected.length === 0 || isBusy}
-                    onClick={() => void handleCopyPrompt()}
-                  >
-                    <Clipboard size={15} />
-                    Copy Prompt
-                  </Button>
-                </div>
-                <Textarea
-                  aria-label="Review instruction"
-                  value={instruction}
-                  onChange={(event) => setInstruction(event.target.value)}
-                />
-              </section>
-            </TabsContent>
-          </Tabs>
+          <Suspense fallback={<InspectorFallback />}>
+            <FileInspector
+              diff={fileDiff}
+              preview={filePreview}
+              viewMode={inspectorMode}
+              selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
+              isLoading={isFileLoading}
+              onToggleSelected={(id) => void handleToggleFile(id)}
+              onViewModeChange={(nextMode) => void handleInspectorModeChange(nextMode)}
+            />
+          </Suspense>
         </section>
       </section>
+
+      <footer className="prompt-bar">
+        <div className="prompt-bar-summary">
+          <span>{summary ? `${summary.files.length.toLocaleString()} changed` : "No diff loaded"}</span>
+          <span>{selection.selected.length.toLocaleString()} selected</span>
+          <span>{formatTokens(selectedTokenTotal)} tokens</span>
+        </div>
+        <div className="prompt-bar-actions">
+          <Select
+            value={settings.selectedTemplateId ?? DEFAULT_TEMPLATE_ID}
+            onValueChange={(selectedTemplateId) => {
+              const nextSettings = { ...settings, selectedTemplateId };
+              setSettings(nextSettings);
+              void saveDesktopSettings(nextSettings);
+            }}
+          >
+            <SelectTrigger className="prompt-template-trigger">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectGroup>
+                {settings.promptTemplates.map((template) => (
+                  <SelectItem key={template.id} value={template.id}>
+                    {template.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Button type="button" variant="outline" onClick={() => setPromptSettingsOpen(true)}>
+            <SlidersHorizontal size={14} />
+            Prompt settings
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!repo || selection.selected.length === 0 || isBusy}
+            onClick={() => void handleSavePrompt()}
+          >
+            <FileDown size={15} />
+            Save Prompt
+          </Button>
+          <Button
+            type="button"
+            className="primary-action"
+            disabled={!repo || selection.selected.length === 0 || isBusy}
+            onClick={() => void handleCopyPrompt()}
+          >
+            <Clipboard size={15} />
+            Copy Prompt
+          </Button>
+        </div>
+      </footer>
 
       <footer className="status-bar">
         <span className={error ? "status-error" : ""}>{error || status}</span>
         <span>
           {summary
-            ? `${summary.files.length.toLocaleString()} changed · ${selection.selected.length.toLocaleString()} selected`
+            ? `${shortSha(summary.resolved.leftRev)} -> ${shortSha(summary.resolved.rightRev)}`
             : "Open a repository"}
         </span>
       </footer>
@@ -969,76 +1226,195 @@ export default function App() {
         onOpenChange={setSettingsOpen}
         onSave={(nextSettings) => void handleSaveSettings(nextSettings)}
       />
+      <PromptSettingsSheet
+        open={promptSettingsOpen}
+        settings={settings}
+        instruction={instruction}
+        preview={promptPreview}
+        onOpenChange={setPromptSettingsOpen}
+        onError={setError}
+        onPreview={(nextSettings, nextInstruction) =>
+          void handlePreviewPrompt(nextSettings, nextInstruction)
+        }
+        onSave={(nextSettings, nextInstruction) =>
+          void handleSavePromptSettings(nextSettings, nextInstruction)
+        }
+      />
     </main>
   );
 }
 
-type SelectFieldProps = {
-  className?: string;
+function EndpointField({
+  label,
+  branch,
+  commit,
+  refs,
+  commits,
+  disabled,
+  onBranchChange,
+  onCommitChange,
+}: {
   label: string;
-  value: string;
-  options: string[];
+  branch: string;
+  commit: string;
+  refs: RefInfo[];
+  commits: CommitInfo[];
   disabled: boolean;
-  onChange: (value: string) => void;
-};
-
-function SelectField({ className = "", label, value, options, disabled, onChange }: SelectFieldProps) {
+  onBranchChange: (value: string) => void;
+  onCommitChange: (value: string) => void;
+}) {
   return (
-    <label className={`field-control ${className}`}>
-      <span>{label}</span>
-      <Select value={value} disabled={disabled} onValueChange={onChange}>
-        <SelectTrigger>
-          <SelectValue placeholder="Select" />
-        </SelectTrigger>
-        <SelectContent align="start">
-          <SelectGroup>
-            {options.map((option) => (
-              <SelectItem className="select-option" key={option} value={option}>
-                <span className="select-option-text">{option}</span>
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </label>
+    <div className="endpoint-field">
+      <span className="endpoint-label">{label}</span>
+      <BranchField value={branch} refs={refs} disabled={disabled} onChange={onBranchChange} />
+      <CommitField value={commit} commits={commits} disabled={disabled || !branch} onChange={onCommitChange} />
+    </div>
   );
 }
 
-type CommitFieldProps = {
-  label: string;
+function BranchField({
+  value,
+  refs,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  refs: RefInfo[];
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select value={value} disabled={disabled} onValueChange={onChange}>
+      <SelectTrigger className="branch-trigger">
+        <SelectValue placeholder="Select branch" />
+      </SelectTrigger>
+      <SelectContent align="start" className="branch-select-content">
+        <SelectGroup>
+          {refs.map((ref) => (
+            <SelectItem className="branch-select-item" key={ref.fullName} value={ref.name}>
+              <span className="branch-item">
+                <span className="branch-main">{ref.name}</span>
+                <span className="branch-meta">
+                  {shortSha(ref.target)} · {ref.author ?? "Unknown"} ·{" "}
+                  {formatCommitDate(ref.lastCommitTimestamp)} · {ref.subject ?? "No subject"}
+                </span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function CommitField({
+  value,
+  commits,
+  disabled,
+  onChange,
+}: {
   value: string;
   commits: CommitInfo[];
   disabled: boolean;
   onChange: (value: string) => void;
-};
-
-function CommitField({ label, value, commits, disabled, onChange }: CommitFieldProps) {
+}) {
   return (
-    <label className="field-control commit-control">
-      <span>{label}</span>
-      <Select value={value || "tip"} disabled={disabled} onValueChange={onChange}>
-        <SelectTrigger>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent align="start" className="commit-select-content">
-          <SelectGroup>
-            <SelectItem className="commit-select-item" value="tip">
-              <span className="commit-row">
-                <span className="commit-subject">Latest</span>
-              </span>
-            </SelectItem>
-            {commits.map((commit) => (
-              <SelectItem className="commit-select-item" key={commit.sha} value={commit.sha}>
-                <span className="commit-row">
+    <Select value={value || "tip"} disabled={disabled} onValueChange={onChange}>
+      <SelectTrigger className="commit-trigger">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="start" className="commit-select-content">
+        <SelectGroup>
+          <SelectItem className="commit-select-item" value="tip">
+            <span className="commit-item">
+              <span className="commit-main">Latest commit</span>
+              <span className="commit-meta">Use current tip of selected branch</span>
+            </span>
+          </SelectItem>
+          {commits.map((commit) => (
+            <SelectItem className="commit-select-item" key={commit.sha} value={commit.sha}>
+              <span className="commit-item">
+                <span className="commit-main">
                   <span className="commit-sha">{commit.shortSha}</span>
                   <span className="commit-subject">{commit.subject}</span>
                 </span>
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </label>
+                <span className="commit-meta">
+                  {commit.author} · {formatCommitDate(commit.timestamp)}
+                </span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function OptionsMenu({
+  mode,
+  renameDetection,
+  summary,
+  disabled,
+  onModeChange,
+  onRenameDetectionChange,
+}: {
+  mode: DiffMode;
+  renameDetection: boolean;
+  summary: DiffSummary | null;
+  disabled: boolean;
+  onModeChange: (value: string) => void;
+  onRenameDetectionChange: (value: boolean) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" disabled={disabled}>
+          Options
+          <ChevronDown size={14} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="options-menu">
+        <DropdownMenuLabel>Comparison method</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={mode} onValueChange={onModeChange}>
+          <DropdownMenuRadioItem value="mergeBase">
+            <span className="option-item">
+              <span>Source changes relative to Target</span>
+              <span>Best for pull-request style review.</span>
+            </span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="exact">
+            <span className="option-item">
+              <span>Direct snapshot comparison</span>
+              <span>Compare selected Target and Source revisions exactly.</span>
+            </span>
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={renameDetection}
+          onCheckedChange={(value) => onRenameDetectionChange(value === true)}
+        >
+          Detect renames
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Resolved revisions</DropdownMenuLabel>
+        <div className="resolved-revisions">
+          <span>Target: {summary ? shortSha(summary.resolved.baseSha) : "n/a"}</span>
+          <span>Source: {summary ? shortSha(summary.resolved.compareSha) : "n/a"}</span>
+          <span>Left: {summary ? shortSha(summary.resolved.leftRev) : "n/a"}</span>
+          <span>Right: {summary ? shortSha(summary.resolved.rightRev) : "n/a"}</span>
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function InspectorFallback() {
+  return (
+    <div className="empty-detail">
+      <Skeleton className="inspector-skeleton" />
+      <span>Loading editor...</span>
+    </div>
   );
 }
 
@@ -1049,6 +1425,14 @@ function chooseBaseBranch(branches: string[]) {
     branches[0] ??
     ""
   );
+}
+
+function validBranch(value: string | undefined, branches: string[]) {
+  return value && branches.includes(value) ? value : undefined;
+}
+
+function validCommit(value: string | undefined, commits: CommitInfo[]) {
+  return value && commits.some((commit) => commit.sha === value) ? value : "";
 }
 
 function toggleSnapshot(snapshot: SelectionSnapshot, id: FileId): SelectionSnapshot {
@@ -1074,37 +1458,48 @@ async function copyText(text: string) {
   }
 }
 
-function shortSha(value: string) {
-  return value.slice(0, 10);
+function diffKey(summary: DiffSummary) {
+  return `${summary.resolved.leftRev}:${summary.resolved.rightRev}`;
 }
 
-function defaultExpandedFolders(paths: string[]) {
-  return new Set(
-    paths
-      .map((path) => path.split("/")[0])
-      .filter((part, index, parts) => part && parts.indexOf(part) === index),
-  );
+function shortSha(value: string | undefined) {
+  return (value || "").slice(0, 10);
+}
+
+function formatCommitDate(value: number | undefined) {
+  if (!value) {
+    return "unknown date";
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value * 1000));
+}
+
+function defaultExpandedForDiff(paths: string[]) {
+  if (paths.length <= 300) {
+    return expandedParentFolders(paths);
+  }
+  return new Set(paths.map((path) => path.split("/")[0]).filter(Boolean));
+}
+
+function expandedParentFolders(paths: string[]) {
+  const expanded = new Set<string>();
+  for (const path of paths) {
+    const parts = path.split("/").slice(0, -1);
+    let current = "";
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      expanded.add(current);
+    }
+  }
+  return expanded;
 }
 
 function countSelectedHere(files: TreeFile[], selected: Set<string>) {
   return files.filter((file) => selected.has(fileKey(file.id))).length;
-}
-
-function statusLabel(status: StatusFilter) {
-  switch (status) {
-    case "all":
-      return "All";
-    case "modified":
-      return "M";
-    case "added":
-      return "A";
-    case "deleted":
-      return "D";
-    case "renamed":
-      return "R";
-    default:
-      return status;
-  }
 }
 
 function defaultSidebarWidth() {
@@ -1112,12 +1507,9 @@ function defaultSidebarWidth() {
 }
 
 function clampSidebarWidth(width: number, container?: HTMLElement | null) {
-  const containerWidth = container?.getBoundingClientRect().width ?? window.innerWidth;
-  const maxFromViewport = Math.round(window.innerWidth * 0.55);
-  const maxFromDetail = Math.round(containerWidth - MIN_DETAIL_WIDTH - SPLIT_HANDLE_WIDTH);
-  const maxWidth = Math.max(
-    MIN_SIDEBAR_WIDTH,
-    Math.min(maxFromViewport, maxFromDetail),
-  );
-  return Math.round(Math.min(Math.max(width, MIN_SIDEBAR_WIDTH), maxWidth));
+  const availableWidth = container?.clientWidth ?? window.innerWidth;
+  const maxByViewport = Math.floor(availableWidth * 0.55);
+  const maxByDetail = Math.max(MIN_SIDEBAR_WIDTH, availableWidth - MIN_DETAIL_WIDTH - SPLIT_HANDLE_WIDTH);
+  const max = Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxByViewport, maxByDetail));
+  return Math.min(Math.max(Math.round(width), MIN_SIDEBAR_WIDTH), max);
 }
