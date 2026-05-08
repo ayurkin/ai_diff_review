@@ -1,7 +1,7 @@
 use review_core::{
     split_selected_paths, CommitPage, DiffSpec, DiffStore, DiffSummary, FileDiff, FileId,
-    FilePreview, GitClient, ProjectFile, RepoSnapshot, ReviewSettings, SelectionOp,
-    SelectionSnapshot, SelectionState,
+    FilePreview, GitClient, ProjectFile, PromptBuildOptions, PromptBuildOutput, RepoSnapshot,
+    ReviewSettings, SelectionOp, SelectionSnapshot, SelectionState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,6 +31,8 @@ struct ProjectFileQuery {
 struct BuildReviewContextOptions {
     instruction: String,
     template_body: Option<String>,
+    max_prompt_bytes: Option<usize>,
+    preview_limit_bytes: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,6 +55,19 @@ struct ContextBuildResult {
     prompt: String,
     diff_file_count: usize,
     context_file_count: usize,
+    bytes: usize,
+    truncated: bool,
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextSaveResult {
+    diff_file_count: usize,
+    context_file_count: usize,
+    bytes: usize,
+    truncated: bool,
+    warnings: Vec<String>,
 }
 
 #[tauri::command]
@@ -100,12 +115,21 @@ async fn set_diff_spec(
     settings: Option<ReviewSettings>,
     state: tauri::State<'_, AppState>,
 ) -> Result<DiffSetResult, String> {
-    let (git, previous_diff_paths) = {
+    let (git, previous_diff_paths, previous_revs) = {
         let sessions = state.sessions.lock().map_err(lock_message)?;
         let session = sessions
             .get(&repo_id)
             .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-        (session.git.clone(), session.diff_store.diff_paths())
+        (
+            session.git.clone(),
+            session.diff_store.diff_paths(),
+            session.diff_store.summary().map(|summary| {
+                (
+                    summary.resolved.left_rev.clone(),
+                    summary.resolved.right_rev.clone(),
+                )
+            }),
+        )
     };
     let settings = settings.unwrap_or_default();
     let summary = spawn_git(move || git.diff_summary_with_settings(spec, &settings)).await?;
@@ -115,23 +139,37 @@ async fn set_diff_spec(
         .get_mut(&repo_id)
         .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
     let file_ids: Vec<FileId> = summary.files.iter().map(|file| file.id.clone()).collect();
-
-    if session.selection.snapshot().selected.is_empty() {
-        session.selection.apply(SelectionOp::SetMany {
-            file_ids: file_ids.clone(),
-            selected: true,
-        });
-    }
-    let mut visible_ids = file_ids;
-    visible_ids.extend(
-        session
+    let same_diff = previous_revs.as_ref().is_some_and(|(left, right)| {
+        left == &summary.resolved.left_rev && right == &summary.resolved.right_rev
+    });
+    let selection = if same_diff {
+        if session.selection.snapshot().selected.is_empty() {
+            session.selection.apply(SelectionOp::SetMany {
+                file_ids: file_ids.clone(),
+                selected: true,
+            });
+        }
+        let mut visible_ids = file_ids;
+        visible_ids.extend(
+            session
+                .selection
+                .snapshot()
+                .selected
+                .into_iter()
+                .filter(|file_id| !previous_diff_paths.contains(&file_id.path)),
+        );
+        session.selection.reconcile(visible_ids)
+    } else {
+        let preserved_context = session
             .selection
             .snapshot()
             .selected
             .into_iter()
-            .filter(|file_id| !previous_diff_paths.contains(&file_id.path)),
-    );
-    let selection = session.selection.reconcile(visible_ids);
+            .filter(|file_id| !previous_diff_paths.contains(&file_id.path));
+        session
+            .selection
+            .replace_selected(file_ids.into_iter().chain(preserved_context))
+    };
     session.diff_store.set_summary(summary.clone());
     Ok(DiffSetResult { summary, selection })
 }
@@ -294,27 +332,101 @@ async fn build_review_context(
     let diff_file_count = diff_files.len();
     let context_file_count = context_paths.len();
     let instruction = options.instruction;
-    let prompt = if let Some(template_body) = options.template_body {
-        spawn_git(move || {
-            git.build_review_prompt_with_template(
+    let template_body = options.template_body;
+    let prompt_options = PromptBuildOptions {
+        max_prompt_bytes: options.max_prompt_bytes,
+        preview_limit_bytes: options.preview_limit_bytes,
+    };
+    let built: PromptBuildOutput = spawn_git(move || {
+        if let Some(template_body) = template_body {
+            git.build_review_prompt_with_template_and_options(
                 &resolved,
                 &instruction,
                 &template_body,
                 &diff_files,
                 &context_paths,
+                prompt_options,
             )
-        })
-        .await?
-    } else {
-        spawn_git(move || {
-            git.build_review_prompt(&resolved, &instruction, &diff_files, &context_paths)
-        })
-        .await?
-    };
+        } else {
+            git.build_review_prompt_with_template_and_options(
+                &resolved,
+                &instruction,
+                review_core::default_prompt_template(),
+                &diff_files,
+                &context_paths,
+                prompt_options,
+            )
+        }
+    })
+    .await?;
     Ok(ContextBuildResult {
-        prompt,
+        prompt: built.prompt,
         diff_file_count,
         context_file_count,
+        bytes: built.bytes,
+        truncated: built.truncated,
+        warnings: built.warnings,
+    })
+}
+
+#[tauri::command]
+async fn save_review_context_to_file(
+    repo_id: String,
+    options: BuildReviewContextOptions,
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<ContextSaveResult, String> {
+    let (git, resolved, diff_files, context_paths) = {
+        let sessions = state.sessions.lock().map_err(lock_message)?;
+        let session = sessions
+            .get(&repo_id)
+            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
+        let summary = session
+            .diff_store
+            .summary()
+            .ok_or_else(|| "diff spec is not loaded".to_string())?;
+        let selected_paths = session.selection.selected_paths();
+        let diff_paths = session.diff_store.diff_paths();
+        let (selected_diff_paths, context_paths) =
+            split_selected_paths(selected_paths, &diff_paths);
+        let diff_files = session.diff_store.selected_diff_files(&selected_diff_paths);
+        (
+            session.git.clone(),
+            summary.resolved.clone(),
+            diff_files,
+            context_paths,
+        )
+    };
+    let diff_file_count = diff_files.len();
+    let context_file_count = context_paths.len();
+    let instruction = options.instruction;
+    let template_body = options
+        .template_body
+        .unwrap_or_else(|| review_core::default_prompt_template().to_string());
+    let prompt_options = PromptBuildOptions {
+        max_prompt_bytes: options.max_prompt_bytes,
+        preview_limit_bytes: options.preview_limit_bytes,
+    };
+    let path = PathBuf::from(path);
+    let built = spawn_git(move || {
+        let built = git.build_review_prompt_with_template_and_options(
+            &resolved,
+            &instruction,
+            &template_body,
+            &diff_files,
+            &context_paths,
+            prompt_options,
+        )?;
+        std::fs::write(path, &built.prompt)?;
+        Ok(built)
+    })
+    .await?;
+    Ok(ContextSaveResult {
+        diff_file_count,
+        context_file_count,
+        bytes: built.bytes,
+        truncated: built.truncated,
+        warnings: built.warnings,
     })
 }
 
@@ -375,6 +487,7 @@ pub fn run() {
             update_selection,
             selection_snapshot,
             build_review_context,
+            save_review_context_to_file,
             save_prompt_to_file
         ])
         .run(tauri::generate_context!())

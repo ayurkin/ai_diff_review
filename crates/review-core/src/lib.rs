@@ -19,6 +19,8 @@ pub enum ReviewError {
 pub type Result<T> = std::result::Result<T, ReviewError>;
 
 const MAX_DIFF_CONTENT_BYTES: usize = 500_000;
+pub const DEFAULT_MAX_PROMPT_BYTES: usize = 5 * 1024 * 1024;
+pub const DEFAULT_PREVIEW_PROMPT_BYTES: usize = 100 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq, Hash, Ord, PartialOrd)]
 #[serde(rename_all = "camelCase")]
@@ -178,6 +180,22 @@ pub struct FilePreview {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PromptBuildOptions {
+    pub max_prompt_bytes: Option<usize>,
+    pub preview_limit_bytes: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptBuildOutput {
+    pub prompt: String,
+    pub bytes: usize,
+    pub truncated: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewSettings {
     pub diff_ignore_patterns: Vec<String>,
     pub project_ignore_patterns: Vec<String>,
@@ -265,6 +283,16 @@ impl SelectionState {
             }
         }
         self.stale_selected = stale;
+        self.revision += 1;
+        self.snapshot()
+    }
+
+    pub fn replace_selected<I>(&mut self, file_ids: I) -> SelectionSnapshot
+    where
+        I: IntoIterator<Item = FileId>,
+    {
+        self.selected = file_ids.into_iter().collect();
+        self.stale_selected.clear();
         self.revision += 1;
         self.snapshot()
     }
@@ -473,7 +501,7 @@ impl GitClient {
 
             let file_stats = stats.get(&path).cloned().unwrap_or_default();
             let token_count =
-                self.estimate_change_tokens(resolved, &path, old_path.as_deref(), &status);
+                self.estimate_change_tokens_by_size(resolved, &path, old_path.as_deref(), &status);
             files.push(FileChange {
                 id: FileId {
                     repo_id: self.repo_id.clone(),
@@ -679,20 +707,21 @@ impl GitClient {
         Ok(stats)
     }
 
-    fn estimate_change_tokens(
+    fn estimate_change_tokens_by_size(
         &self,
         resolved: &ResolvedDiffSpec,
         path: &str,
         old_path: Option<&str>,
         status: &FileStatus,
     ) -> u32 {
-        let content = if *status == FileStatus::Deleted {
-            self.show_file(&resolved.left_rev, old_path.unwrap_or(path))
+        let (rev, object_path) = if *status == FileStatus::Deleted {
+            (&resolved.left_rev, old_path.unwrap_or(path))
         } else {
-            self.show_file(&resolved.right_rev, path)
-        }
-        .unwrap_or_default();
-        estimate_tokens(&content)
+            (&resolved.right_rev, path)
+        };
+        self.object_size(rev, object_path)
+            .map(estimate_tokens_by_bytes)
+            .unwrap_or_default()
     }
 
     fn estimate_project_tokens_by_size(&self, path: &str) -> u32 {
@@ -702,11 +731,23 @@ impl GitClient {
     }
 
     fn show_file_limited(&self, rev: &str, path: &str) -> (Option<String>, bool) {
+        if self
+            .object_size(rev, path)
+            .is_some_and(|bytes| bytes > MAX_DIFF_CONTENT_BYTES as u64)
+        {
+            return (None, true);
+        }
         match self.show_file(rev, path) {
             Ok(content) if content.len() <= MAX_DIFF_CONTENT_BYTES => (Some(content), false),
             Ok(_) => (None, true),
             Err(_) => (None, false),
         }
+    }
+
+    fn object_size(&self, rev: &str, path: &str) -> Option<u64> {
+        self.run(["cat-file", "-s", &format!("{rev}:{path}")])
+            .ok()
+            .and_then(|output| output.trim().parse().ok())
     }
 
     fn read_worktree_file_limited(&self, relative_path: &str) -> Result<(Option<String>, bool)> {
@@ -744,43 +785,109 @@ impl GitClient {
         diff_files: &[FileChange],
         context_paths: &[String],
     ) -> Result<String> {
+        Ok(self
+            .build_review_prompt_with_template_and_options(
+                resolved,
+                instruction,
+                template_body,
+                diff_files,
+                context_paths,
+                PromptBuildOptions::default(),
+            )?
+            .prompt)
+    }
+
+    pub fn build_review_prompt_with_template_and_options(
+        &self,
+        resolved: &ResolvedDiffSpec,
+        instruction: &str,
+        template_body: &str,
+        diff_files: &[FileChange],
+        context_paths: &[String],
+        options: PromptBuildOptions,
+    ) -> Result<PromptBuildOutput> {
+        let limit = prompt_limit(&options);
+        let mut warnings = Vec::new();
         let mut files_xml = String::new();
         for file in diff_files {
+            if files_xml.len() >= limit {
+                warnings.push(
+                    "Changed files were truncated because the prompt reached its size limit."
+                        .to_string(),
+                );
+                break;
+            }
             let patch = self.file_diff(resolved, file)?.patch;
-            let content = if file.status == FileStatus::Deleted {
-                String::new()
+            let content_compare = if file.status == FileStatus::Deleted {
+                None
             } else {
-                self.show_file(&resolved.right_rev, &file.path)
-                    .unwrap_or_default()
-            };
-            files_xml.push_str(&format!(
-                "\n<file path=\"{}\" status=\"{}\">\n<diff>\n{}\n</diff>\n{}\n</file>\n",
-                escape_xml(&file.path),
-                escape_xml(&file.status_label),
-                escape_xml(&patch),
-                if file.status == FileStatus::Deleted {
-                    String::new()
-                } else {
-                    format!(
-                        "<content_compare>\n{}\n</content_compare>",
-                        escape_xml(&content)
-                    )
+                let (content, too_large) = self.show_file_limited(&resolved.right_rev, &file.path);
+                if too_large {
+                    warnings.push(format!(
+                        "{} content was omitted because it is larger than {} bytes.",
+                        file.path, MAX_DIFF_CONTENT_BYTES
+                    ));
                 }
-            ));
+                content
+            };
+            if append_limited(
+                &mut files_xml,
+                &format!(
+                    "\n<file path=\"{}\" status=\"{}\">\n<diff>\n{}\n</diff>\n{}\n</file>\n",
+                    escape_xml(&file.path),
+                    escape_xml(&file.status_label),
+                    escape_xml(&patch),
+                    content_compare
+                        .map(|content| format!(
+                            "<content_compare>\n{}\n</content_compare>",
+                            escape_xml(&content)
+                        ))
+                        .unwrap_or_default(),
+                ),
+                limit,
+                "\n<!-- changed files truncated -->\n",
+            ) {
+                warnings.push(
+                    "Changed files were truncated because the prompt reached its size limit."
+                        .to_string(),
+                );
+                break;
+            }
         }
 
         let mut context_xml = String::new();
         if !context_paths.is_empty() {
             context_xml.push_str("<supplementary_files>\n");
             for path in context_paths {
-                let content = self
-                    .show_file(&resolved.right_rev, path)
-                    .unwrap_or_default();
-                context_xml.push_str(&format!(
-                    "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
-                    escape_xml(path),
-                    escape_xml(&content)
-                ));
+                if files_xml.len() + context_xml.len() >= limit {
+                    warnings.push(
+                        "Supplementary files were truncated because the prompt reached its size limit."
+                            .to_string(),
+                    );
+                    break;
+                }
+                let (content, too_large) = self.show_file_limited(&resolved.right_rev, path);
+                if too_large {
+                    warnings.push(format!(
+                        "{path} content was omitted because it is larger than {MAX_DIFF_CONTENT_BYTES} bytes."
+                    ));
+                }
+                if append_limited(
+                    &mut context_xml,
+                    &format!(
+                        "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
+                        escape_xml(path),
+                        escape_xml(&content.unwrap_or_default())
+                    ),
+                    limit.saturating_sub(files_xml.len()),
+                    "\n<!-- supplementary files truncated -->\n",
+                ) {
+                    warnings.push(
+                        "Supplementary files were truncated because the prompt reached its size limit."
+                            .to_string(),
+                    );
+                    break;
+                }
             }
             context_xml.push_str("</supplementary_files>");
         }
@@ -798,7 +905,7 @@ impl GitClient {
             .collect::<Vec<_>>()
             .join("\n");
 
-        render_prompt_template(
+        let mut prompt = render_prompt_template(
             template_body,
             &PromptTemplateParts {
                 instructions: escape_xml(instruction),
@@ -807,7 +914,24 @@ impl GitClient {
                 supplementary_files: context_xml,
                 changed_files: files_xml,
             },
-        )
+        )?;
+        let mut truncated = prompt.len() > limit;
+        if truncated {
+            truncate_with_marker(&mut prompt, limit, "\n\n<!-- prompt truncated -->");
+        }
+        if truncated {
+            warnings.push(format!(
+                "Prompt was truncated at {} bytes. Use Save Prompt or select fewer files for a full prompt.",
+                limit
+            ));
+        }
+        truncated = truncated || warnings.iter().any(|warning| warning.contains("truncated"));
+        Ok(PromptBuildOutput {
+            bytes: prompt.len(),
+            prompt,
+            truncated,
+            warnings,
+        })
     }
 
     fn verify_commit(&self, rev: &str) -> Result<String> {
@@ -1055,6 +1179,59 @@ fn parse_ls_tree_record(record: &str) -> Option<(String, u64)> {
     let (metadata, path) = record.split_once('\t')?;
     let size = metadata.split_whitespace().nth(3)?.parse().unwrap_or(0);
     Some((path.to_string(), size))
+}
+
+fn prompt_limit(options: &PromptBuildOptions) -> usize {
+    options
+        .preview_limit_bytes
+        .or(options.max_prompt_bytes)
+        .unwrap_or(DEFAULT_MAX_PROMPT_BYTES)
+        .max(1024)
+}
+
+fn append_limited(target: &mut String, value: &str, limit: usize, marker: &str) -> bool {
+    if target.len() >= limit {
+        return true;
+    }
+    if target.len() + value.len() <= limit {
+        target.push_str(value);
+        return false;
+    }
+    let remaining = limit.saturating_sub(target.len());
+    let marker_len = marker.len().min(remaining);
+    let content_limit = remaining.saturating_sub(marker_len);
+    let mut fragment = value.to_string();
+    truncate_with_marker(&mut fragment, content_limit + marker_len, marker);
+    target.push_str(&fragment);
+    true
+}
+
+fn truncate_with_marker(value: &mut String, limit: usize, marker: &str) {
+    if value.len() <= limit {
+        return;
+    }
+    let marker_len = marker.len().min(limit);
+    let mut end = limit.saturating_sub(marker_len);
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+    if marker_len > 0 {
+        let mut suffix = marker.to_string();
+        truncate_to_boundary(&mut suffix, marker_len);
+        value.push_str(&suffix);
+    }
+}
+
+fn truncate_to_boundary(value: &mut String, limit: usize) {
+    if value.len() <= limit {
+        return;
+    }
+    let mut end = limit;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
 }
 
 struct PromptTemplateParts {
@@ -1381,6 +1558,27 @@ mod tests {
     }
 
     #[test]
+    fn changed_file_token_estimate_uses_committed_blob_size() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("README.md"), "source-size\n").unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "source size"]);
+        fs::write(repo.path().join("README.md"), "dirty ".repeat(200)).unwrap();
+
+        let summary = repo
+            .client()
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+        let file = &summary.files[0];
+
+        assert_eq!(
+            file.token_count,
+            estimate_tokens_by_bytes("source-size\n".len() as u64)
+        );
+    }
+
+    #[test]
     fn file_preview_reads_tracked_and_untracked_project_files() {
         let repo = RepoFixture::new();
         fs::write(
@@ -1441,6 +1639,33 @@ mod tests {
         assert!(preview.is_too_large);
         assert_eq!(preview.content, "");
         assert_eq!(preview.token_count, 0);
+    }
+
+    #[test]
+    fn historical_file_diff_skips_large_blob_content() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(
+            repo.path().join("large.txt"),
+            "x".repeat(MAX_DIFF_CONTENT_BYTES + 1),
+        )
+        .unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "large file"]);
+        let client = repo.client();
+        let summary = client
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+        let file = summary
+            .files
+            .iter()
+            .find(|file| file.path == "large.txt")
+            .unwrap();
+
+        let diff = client.file_diff(&summary.resolved, file).unwrap();
+
+        assert!(diff.is_too_large);
+        assert!(diff.new_content.is_none());
     }
 
     #[test]
@@ -1535,6 +1760,37 @@ mod tests {
     }
 
     #[test]
+    fn prompt_build_respects_preview_limit_and_reports_truncation() {
+        let repo = RepoFixture::new();
+        run(repo.path(), ["checkout", "-b", "feature"]);
+        fs::write(repo.path().join("big.txt"), "0123456789\n".repeat(200)).unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", "big prompt"]);
+        let client = repo.client();
+        let summary = client
+            .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+            .unwrap();
+
+        let built = client
+            .build_review_prompt_with_template_and_options(
+                &summary.resolved,
+                "Review.",
+                "{{instructions}}\n{{changed_files}}",
+                &summary.files,
+                &[],
+                PromptBuildOptions {
+                    preview_limit_bytes: Some(1200),
+                    max_prompt_bytes: None,
+                },
+            )
+            .unwrap();
+
+        assert!(built.bytes <= 1200);
+        assert!(built.truncated);
+        assert!(!built.warnings.is_empty());
+    }
+
+    #[test]
     fn selection_op_accepts_frontend_camel_case_payload() {
         let payload = serde_json::json!({
             "type": "toggle",
@@ -1576,6 +1832,31 @@ mod tests {
         assert!(snapshot.selected.contains(&keep));
         assert!(snapshot.selected.contains(&removed));
         assert!(snapshot.stale_selected.contains(&removed));
+    }
+
+    #[test]
+    fn selection_replace_selected_clears_old_and_stale_entries() {
+        let repo_id = "repo".to_string();
+        let old = FileId {
+            repo_id: repo_id.clone(),
+            path: "old.ts".to_string(),
+        };
+        let new = FileId {
+            repo_id,
+            path: "new.ts".to_string(),
+        };
+        let mut selection = SelectionState::default();
+        selection.apply(SelectionOp::Set {
+            file_id: old.clone(),
+            selected: true,
+        });
+        selection.reconcile(Vec::<FileId>::new());
+
+        let snapshot = selection.replace_selected(vec![new.clone()]);
+
+        assert_eq!(snapshot.selected, vec![new]);
+        assert!(snapshot.stale_selected.is_empty());
+        assert!(!snapshot.selected.contains(&old));
     }
 
     fn spec(base: &str, compare: &str, mode: DiffMode) -> DiffSpec {

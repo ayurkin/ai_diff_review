@@ -52,11 +52,13 @@ export function PromptSettingsSheet({
 }: PromptSettingsSheetProps) {
   const [draft, setDraft] = useState(settings);
   const [draftInstruction, setDraftInstruction] = useState(instruction);
+  const [showTemplateEditor, setShowTemplateEditor] = useState(false);
 
   useEffect(() => {
     if (open) {
       setDraft(settings);
       setDraftInstruction(instruction);
+      setShowTemplateEditor(false);
     }
   }, [instruction, open, settings]);
 
@@ -126,34 +128,21 @@ export function PromptSettingsSheet({
               <div className="prompt-section-head">
                 <h3>Template</h3>
                 <div className="prompt-template-actions">
-                  <Button type="button" size="icon-sm" variant="ghost" onClick={addTemplate}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    addTemplate();
+                    setShowTemplateEditor(true);
+                  }}>
                     <CopyPlus size={14} />
+                    Copy template
                   </Button>
                   <Button
                     type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    disabled={!canEditSelected}
-                    onClick={deleteTemplate}
+                    size="sm"
+                    variant="outline"
+                    disabled={!selectedTemplate}
+                    onClick={() => setShowTemplateEditor((current) => !current)}
                   >
-                    <Trash2 size={14} />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        selectedTemplateId: DEFAULT_TEMPLATE_ID,
-                        promptTemplates: [
-                          ...builtInPromptTemplates(),
-                          ...draft.promptTemplates.filter((template) => !template.isBuiltIn),
-                        ],
-                      })
-                    }
-                  >
-                    <RotateCcw size={14} />
+                    Edit template
                   </Button>
                 </div>
               </div>
@@ -177,17 +166,54 @@ export function PromptSettingsSheet({
                 </SelectContent>
               </Select>
 
-              <Input
-                value={selectedTemplate?.name ?? ""}
-                disabled={!canEditSelected}
-                onChange={(event) => updateSelectedTemplate({ name: event.target.value })}
-              />
-              <Textarea
-                className="template-body-textarea"
-                value={selectedTemplate?.body ?? ""}
-                disabled={!canEditSelected}
-                onChange={(event) => updateSelectedTemplate({ body: event.target.value })}
-              />
+              {showTemplateEditor ? (
+                <div className="template-editor">
+                  <div className="prompt-section-head">
+                    <h3>Template editor</h3>
+                    <div className="prompt-template-actions">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canEditSelected}
+                        onClick={deleteTemplate}
+                      >
+                        <Trash2 size={14} />
+                        Delete custom
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            selectedTemplateId: DEFAULT_TEMPLATE_ID,
+                            promptTemplates: [
+                              ...builtInPromptTemplates(),
+                              ...draft.promptTemplates.filter((template) => !template.isBuiltIn),
+                            ],
+                          })
+                        }
+                      >
+                        <RotateCcw size={14} />
+                        Reset built-ins
+                      </Button>
+                    </div>
+                  </div>
+                  <Input
+                    value={selectedTemplate?.name ?? ""}
+                    disabled={!canEditSelected}
+                    onChange={(event) => updateSelectedTemplate({ name: event.target.value })}
+                  />
+                  <Textarea
+                    className="template-body-textarea"
+                    value={selectedTemplate?.body ?? ""}
+                    disabled={!canEditSelected}
+                    onChange={(event) => updateSelectedTemplate({ body: event.target.value })}
+                  />
+                </div>
+              ) : null}
             </section>
 
             <section className="prompt-section">

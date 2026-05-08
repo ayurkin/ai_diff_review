@@ -1,43 +1,63 @@
-# AI Review Helper for VS Code
+# AI Review Helper
 
-Этот экстеншен помогает подготовить промпт для Code Review с помощью LLM (ChatGPT, Claude, etc).
+AI Review Helper is a desktop tool for preparing focused LLM code-review prompts from Git diffs. The current primary app is a Tauri 2 desktop shell backed by shared Rust review logic, with the original VS Code extension kept in the same repository.
 
-## Desktop MVP
+## Desktop App
 
-В репозитории также есть IDE-независимое desktop-приложение на Tauri 2:
+The desktop app can:
+
+- open a Git repository with a native folder picker;
+- compare `Target` and `Source` branches or selected commits;
+- use pull-request style comparison or direct snapshot comparison;
+- show changed files, project context files, token estimates, and Monaco diff/result views;
+- keep project context reproducible against the selected Source revision;
+- manage changed-file and project-tree ignore patterns;
+- build, copy, preview, or save review prompts from built-in or custom templates.
+
+## Install And Build
 
 ```bash
 npm install
-npm run desktop:dev
+npm run compile
+npm test
+cargo test
 npm run desktop:frontend:build
-npm run core:test
+npm run desktop:build
 ```
 
-Desktop MVP умеет открыть Git-репозиторий по пути, выбрать base/compare ветки и опциональные коммиты, переключить режим `base...compare` / exact diff, выбрать файлы из diff или project list, открыть patch выбранного diff-файла и скопировать review prompt.
+The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets under `apps/desktop/src-tauri/icons/` so a clean checkout can reproduce dependency resolution and app bundling.
 
-## Как пользоваться
+## Development Commands
 
-1. Откройте проект с Git репозиторием в VS Code.
-2. Кликните на иконку **AI Review** (робот) в боковой панели (Activity Bar).
-3. **Source Branch**: выберите вашу ветку с фичей.
-4. **Target Branch**: выберите ветку, куда будете вливать (main/master).
-5. Нажмите **Load Changes**.
-6. В списке файлов:
-    *   Клик по названию -> откроет Diff Viewer (сравнение изменений).
-    *   Чекбокс -> включает/выключает файл из промпта.
-7. Отредактируйте **Prompt Instruction** если нужно.
-8. Нажмите **Copy Prompt to Clipboard**.
-9. Вставьте скопированный текст в чат с LLM.
+- `npm run compile` - compile the VS Code extension TypeScript output to `out/`.
+- `npm test` - run the TypeScript/Mocha extension tests.
+- `cargo test` - run Rust core, CLI, and Tauri backend tests.
+- `npm run desktop:frontend:build` - type-check and build the React/Vite desktop frontend.
+- `npm run desktop:build` - build the full Tauri desktop app bundle.
 
-## Требования
-* Установленный Git в системе.
-* Папка проекта должна быть Git репозиторием.
+## Desktop Workflow
 
-## Команды для разработки
-* `npm install` — установить зависимости.
-* `npm run compile` — проверить сборку VS Code extension и скомпилировать в `out/`.
-* `npm test` — запустить TypeScript unit tests для extension (используются временные Git-репозитории).
-* `npm run core:test` — запустить Rust tests для shared core и Tauri backend.
-* `npm run desktop:frontend:build` — проверить React/Vite frontend.
-* `npm run desktop:build` — собрать Tauri desktop app bundle.
-* Для ручной проверки UI: в VS Code выберите **Run → Start Debugging** чтобы открыть Extension Development Host и протестировать панели AI Review.
+1. Run the desktop app and choose a Git repository.
+2. Select `Target` and `Source` branches. Choose commits only when you need a fixed endpoint; concrete commits use direct snapshot comparison.
+3. Use `Options` for comparison method, rename detection, and resolved revisions.
+4. Select changed files and optional project context files.
+5. Open files on demand in the inspector. Diff files support `Diff` and `Result`; project-only files open as read-only content.
+6. Pick a prompt template in the bottom command bar.
+7. Use `Prompt settings` for additional instructions or custom template editing.
+8. Use `Copy Prompt` for normal prompts or `Save Prompt` for larger prompts.
+
+## VS Code Extension
+
+The VS Code extension remains available for the original in-editor flow:
+
+- `src/extension.ts` is the activation entrypoint.
+- `src/providers/` contains tree/webview providers.
+- `src/services/` contains Git and prompt logic for the extension.
+
+Manual extension testing still uses VS Code's Extension Development Host.
+
+## Requirements
+
+- Git available on `PATH`.
+- Node.js and npm for frontend and extension development.
+- Rust and Cargo for shared core, CLI, and Tauri builds.

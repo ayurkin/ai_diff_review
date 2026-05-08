@@ -42,9 +42,10 @@ import {
   type RefInfo,
   type RepoSnapshot,
   type SelectionSnapshot,
-  savePromptToFile,
+  saveReviewContextToFile,
   setDiffSpec,
   updateSelection,
+  type BuildContextLimits,
 } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { FileTree } from "@/components/FileTree";
@@ -55,6 +56,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -112,6 +114,8 @@ const DEFAULT_SIDEBAR_RATIO = 0.36;
 const MIN_SIDEBAR_WIDTH = 300;
 const MIN_DETAIL_WIDTH = 420;
 const SPLIT_HANDLE_WIDTH = 6;
+const COPY_PROMPT_LIMIT_BYTES = 5 * 1024 * 1024;
+const SAVE_PROMPT_LIMIT_BYTES = 50 * 1024 * 1024;
 const EMPTY_SELECTION: SelectionSnapshot = {
   selected: [],
   staleSelected: [],
@@ -138,6 +142,9 @@ export default function App() {
   const [compareCommit, setCompareCommit] = useState("");
   const [baseCommits, setBaseCommits] = useState<CommitInfo[]>([]);
   const [compareCommits, setCompareCommits] = useState<CommitInfo[]>([]);
+  const [baseCommitNextSkip, setBaseCommitNextSkip] = useState<number | undefined>();
+  const [compareCommitNextSkip, setCompareCommitNextSkip] = useState<number | undefined>();
+  const [loadingMoreCommits, setLoadingMoreCommits] = useState<"base" | "compare" | null>(null);
   const [mode, setMode] = useState<DiffMode>("mergeBase");
   const [renameDetection, setRenameDetection] = useState(true);
   const [summary, setSummary] = useState<DiffSummary | null>(null);
@@ -223,7 +230,7 @@ export default function App() {
   }, [instruction, settingsLoaded]);
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
-  const branchRefs = useMemo(() => refs.filter((ref) => ref.kind === "local"), [refs]);
+  const branchRefs = refs;
   const currentDiffKey = useMemo(() => (summary ? diffKey(summary) : ""), [summary]);
   const selectedSet = useMemo(
     () => new Set(selection.selected.map(fileKey)),
@@ -338,13 +345,14 @@ export default function App() {
       const nextRefs = await listRefs(opened.snapshot.repoId);
       setRefs(nextRefs);
       const locals = nextRefs.filter((ref) => ref.kind === "local").map((ref) => ref.name);
-      const fallbackTarget = chooseBaseBranch(locals);
+      const branchNames = nextRefs.map((ref) => ref.name);
+      const fallbackTarget = chooseBaseBranch(locals.length ? locals : branchNames);
       const fallbackSource =
-        opened.snapshot.currentBranch && locals.includes(opened.snapshot.currentBranch)
+        opened.snapshot.currentBranch && branchNames.includes(opened.snapshot.currentBranch)
           ? opened.snapshot.currentBranch
-          : locals.find((name) => name !== fallbackTarget) ?? fallbackTarget;
-      const nextBase = validBranch(workspace?.targetBranch, locals) ?? fallbackTarget;
-      const nextCompare = validBranch(workspace?.sourceBranch, locals) ?? fallbackSource;
+          : branchNames.find((name) => name !== fallbackTarget) ?? fallbackTarget;
+      const nextBase = validBranch(workspace?.targetBranch, branchNames) ?? fallbackTarget;
+      const nextCompare = validBranch(workspace?.sourceBranch, branchNames) ?? fallbackSource;
       const nextMode = workspace?.comparisonMode ?? mode;
 
       const [targetCommits, sourceCommits] = await Promise.all([
@@ -360,10 +368,13 @@ export default function App() {
       setCompareCommit(nextCompareCommit);
       setBaseCommits(targetCommits.commits);
       setCompareCommits(sourceCommits.commits);
+      setBaseCommitNextSkip(targetCommits.nextSkip);
+      setCompareCommitNextSkip(sourceCommits.nextSkip);
       setMode(nextMode);
       setActiveTab(workspace?.activeList ?? "diff");
       setFileViewModes(workspace?.fileViewModeByPath ?? {});
       await refreshDiff(
+        opened.snapshot.root,
         opened.snapshot.repoId,
         nextBase,
         nextCompare,
@@ -374,6 +385,10 @@ export default function App() {
         toReviewSettings(nextSettings),
         workspace?.openedPath,
         workspace,
+        {
+          autoOpenFirst: !options.restoreWorkspace,
+          deferOpen: options.restoreWorkspace,
+        },
       );
       setStatus(`Opened ${opened.snapshot.root}`);
     } catch (caught) {
@@ -400,10 +415,38 @@ export default function App() {
     const page = await listCommits(repoId, branch);
     if (side === "base") {
       setBaseCommits(page.commits);
+      setBaseCommitNextSkip(page.nextSkip);
     } else {
       setCompareCommits(page.commits);
+      setCompareCommitNextSkip(page.nextSkip);
     }
     return page.commits;
+  }
+
+  async function loadMoreCommits(side: "base" | "compare") {
+    if (!repo) {
+      return;
+    }
+    const branch = side === "base" ? baseBranch : compareBranch;
+    const nextSkip = side === "base" ? baseCommitNextSkip : compareCommitNextSkip;
+    if (!branch || nextSkip === undefined) {
+      return;
+    }
+    setLoadingMoreCommits(side);
+    try {
+      const page = await listCommits(repo.repoId, branch, nextSkip);
+      if (side === "base") {
+        setBaseCommits((current) => appendUniqueCommits(current, page.commits));
+        setBaseCommitNextSkip(page.nextSkip);
+      } else {
+        setCompareCommits((current) => appendUniqueCommits(current, page.commits));
+        setCompareCommitNextSkip(page.nextSkip);
+      }
+    } catch (caught) {
+      setError(String(caught));
+    } finally {
+      setLoadingMoreCommits(null);
+    }
   }
 
   async function refreshCurrentDiff() {
@@ -414,6 +457,7 @@ export default function App() {
     setError("");
     try {
       await refreshDiff(
+        repo.root,
         repo.repoId,
         baseBranch,
         compareBranch,
@@ -433,6 +477,7 @@ export default function App() {
   }
 
   async function refreshDiff(
+    repoRoot: string,
     repoId: string,
     base: string,
     compare: string,
@@ -443,6 +488,7 @@ export default function App() {
     activeSettings = reviewSettings,
     preferredPath = openedPath,
     restoreWorkspace?: RepoWorkspaceState,
+    options: { autoOpenFirst?: boolean; deferOpen?: boolean } = { autoOpenFirst: true },
   ) {
     if (!base || !compare) {
       return;
@@ -475,15 +521,25 @@ export default function App() {
     setProjectFiles([]);
     setProjectLoadedForKey("");
 
-    const nextOpen =
-      diffResult.summary.files.find((file) => file.path === preferredPath) ??
-      diffResult.summary.files[0];
-    setExpandedForTab("diff", defaultExpandedForDiff(diffResult.summary.files.map((file) => file.path)));
+    const preferredOpen = preferredPath
+      ? diffResult.summary.files.find((file) => file.path === preferredPath)
+      : undefined;
+    const nextOpen = preferredOpen ?? (options.autoOpenFirst ? diffResult.summary.files[0] : undefined);
+    setExpandedForTab(
+      "diff",
+      defaultExpandedForDiff(diffResult.summary.files.map((file) => file.path)),
+    );
     if (nextOpen) {
       const treeFile = diffToTreeFile(nextOpen);
       const restoredMode = restoreWorkspace?.fileViewModeByPath?.[nextOpen.path] ?? "diff";
-      await loadFileDetails(repoId, treeFile, restoredMode);
-      persistWorkspace(
+      const openFile = () => void loadFileDetails(repoId, treeFile, restoredMode);
+      if (options.deferOpen) {
+        window.setTimeout(openFile, 150);
+      } else {
+        await loadFileDetails(repoId, treeFile, restoredMode);
+      }
+      persistWorkspaceForRepo(
+        repoRoot,
         {
           targetBranch: base,
           sourceBranch: compare,
@@ -502,6 +558,19 @@ export default function App() {
       setOpenedPath("");
       setIsFileLoading(false);
       setInspectorMode("diff");
+      persistWorkspaceForRepo(
+        repoRoot,
+        {
+          targetBranch: base,
+          sourceBranch: compare,
+          targetCommit: baseSha || undefined,
+          sourceCommit: compareSha || undefined,
+          comparisonMode: nextMode,
+          openedPath: undefined,
+        },
+        nextSelection,
+        diffResult.summary,
+      );
     }
   }
 
@@ -639,7 +708,9 @@ export default function App() {
   }
 
   async function setVisibleSelection(selected: boolean) {
-    const ids = visibleFiles.map((file) => file.id);
+    const ids = treeRows
+      .filter((row) => row.kind === "file")
+      .map((row) => row.file.id);
     await handleSetMany(ids, selected);
   }
 
@@ -652,24 +723,36 @@ export default function App() {
     persistWorkspace({}, nextSelection);
   }
 
-  async function buildPrompt(instructionValue = instruction, templateBody = selectedTemplate?.body) {
+  async function buildPrompt(
+    instructionValue = instruction,
+    templateBody = selectedTemplate?.body,
+    limits: BuildContextLimits = {},
+  ) {
     if (!repo || selection.selected.length === 0) {
       return null;
     }
-    return buildReviewContext(repo.repoId, instructionValue, templateBody);
+    return buildReviewContext(repo.repoId, instructionValue, templateBody, limits);
   }
 
   async function handleCopyPrompt() {
     setIsBusy(true);
     setError("");
     try {
-      const result = await buildPrompt();
+      const result = await buildPrompt(instruction, selectedTemplate?.body, {
+        maxPromptBytes: COPY_PROMPT_LIMIT_BYTES,
+      });
       if (!result) {
+        return;
+      }
+      if (result.truncated) {
+        setError(
+          "Prompt is too large for clipboard. Use Save Prompt or select fewer files.",
+        );
         return;
       }
       await copyText(result.prompt);
       setStatus(
-        `Copied prompt: ${result.diffFileCount} diff files, ${result.contextFileCount} context files`,
+        `Copied prompt: ${result.diffFileCount} diff files, ${result.contextFileCount} context files, ${formatBytes(result.bytes)}`,
       );
     } catch (caught) {
       setError(String(caught));
@@ -682,8 +765,7 @@ export default function App() {
     setIsBusy(true);
     setError("");
     try {
-      const result = await buildPrompt();
-      if (!result) {
+      if (!repo || selection.selected.length === 0) {
         return;
       }
       const path = await saveDialog({
@@ -694,8 +776,16 @@ export default function App() {
       if (!path) {
         return;
       }
-      await savePromptToFile(path, result.prompt);
-      setStatus(`Saved prompt to ${path}`);
+      const result = await saveReviewContextToFile(
+        repo.repoId,
+        path,
+        instruction,
+        selectedTemplate?.body,
+        { maxPromptBytes: SAVE_PROMPT_LIMIT_BYTES },
+      );
+      setStatus(
+        `Saved prompt to ${path}${result.truncated ? " (truncated by safety limit)" : ""}`,
+      );
     } catch (caught) {
       setError(String(caught));
     } finally {
@@ -709,8 +799,13 @@ export default function App() {
       const template = nextSettings.promptTemplates.find(
         (candidate) => candidate.id === nextSettings.selectedTemplateId,
       );
-      const result = await buildPrompt(nextInstruction, template?.body);
-      setPromptPreview(result?.prompt.slice(0, PROMPT_PREVIEW_CHARS) ?? "");
+      const result = await buildPrompt(nextInstruction, template?.body, {
+        previewLimitBytes: PROMPT_PREVIEW_CHARS,
+      });
+      setPromptPreview(result?.prompt ?? "");
+      if (result?.truncated) {
+        setStatus("Prompt preview truncated to the first 100 KB.");
+      }
     } catch (caught) {
       setError(String(caught));
     }
@@ -733,6 +828,7 @@ export default function App() {
     }
     await loadCommitOptions(repo.repoId, branch, side);
     await refreshDiff(
+      repo.root,
       repo.repoId,
       nextBase,
       nextCompare,
@@ -760,6 +856,7 @@ export default function App() {
       setMode(nextMode);
     }
     await refreshDiff(
+      repo.root,
       repo.repoId,
       baseBranch,
       compareBranch,
@@ -778,6 +875,7 @@ export default function App() {
     setMode(nextMode);
     if (repo) {
       await refreshDiff(
+        repo.root,
         repo.repoId,
         baseBranch,
         compareBranch,
@@ -793,6 +891,7 @@ export default function App() {
     setRenameDetection(enabled);
     if (repo) {
       await refreshDiff(
+        repo.root,
         repo.repoId,
         baseBranch,
         compareBranch,
@@ -810,6 +909,7 @@ export default function App() {
     setProjectLoadedForKey("");
     if (repo) {
       await refreshDiff(
+        repo.root,
         repo.repoId,
         baseBranch,
         compareBranch,
@@ -857,15 +957,24 @@ export default function App() {
     if (!repo) {
       return;
     }
+    persistWorkspaceForRepo(repo.root, patch, nextSelection, nextSummary);
+  }
+
+  function persistWorkspaceForRepo(
+    repoRoot: string,
+    patch: Partial<RepoWorkspaceState>,
+    nextSelection = selection,
+    nextSummary = summary,
+  ) {
     setSettings((current) => {
-      const existing = current.workspacesByRepo[repo.root] ?? { repoPath: repo.root };
+      const existing = current.workspacesByRepo[repoRoot] ?? { repoPath: repoRoot };
       const selectedPathsByDiffKey = { ...(existing.selectedPathsByDiffKey ?? {}) };
       if (nextSummary) {
         selectedPathsByDiffKey[diffKey(nextSummary)] = nextSelection.selected.map((id) => id.path);
       }
       const nextWorkspace: RepoWorkspaceState = {
         ...existing,
-        repoPath: repo.root,
+        repoPath: repoRoot,
         targetBranch: baseBranch,
         sourceBranch: compareBranch,
         targetCommit: baseCommit || undefined,
@@ -881,7 +990,7 @@ export default function App() {
         ...current,
         workspacesByRepo: {
           ...current.workspacesByRepo,
-          [repo.root]: nextWorkspace,
+          [repoRoot]: nextWorkspace,
         },
       };
       void saveDesktopSettings(nextSettings);
@@ -1004,9 +1113,12 @@ export default function App() {
             commit={baseCommit}
             refs={branchRefs}
             commits={baseCommits}
+            hasMoreCommits={baseCommitNextSkip !== undefined}
+            isLoadingMoreCommits={loadingMoreCommits === "base"}
             disabled={!repo}
             onBranchChange={(value) => void handleBranchChange("base", value)}
             onCommitChange={(value) => void handleCommitChange("base", value)}
+            onLoadMoreCommits={() => void loadMoreCommits("base")}
           />
           <EndpointField
             label="Source"
@@ -1014,9 +1126,12 @@ export default function App() {
             commit={compareCommit}
             refs={branchRefs}
             commits={compareCommits}
+            hasMoreCommits={compareCommitNextSkip !== undefined}
+            isLoadingMoreCommits={loadingMoreCommits === "compare"}
             disabled={!repo}
             onBranchChange={(value) => void handleBranchChange("compare", value)}
             onCommitChange={(value) => void handleCommitChange("compare", value)}
+            onLoadMoreCommits={() => void loadMoreCommits("compare")}
           />
           <div className="compare-actions">
             <Tooltip>
@@ -1144,17 +1259,21 @@ export default function App() {
         />
 
         <section className="detail-pane">
-          <Suspense fallback={<InspectorFallback />}>
-            <FileInspector
-              diff={fileDiff}
-              preview={filePreview}
-              viewMode={inspectorMode}
-              selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
-              isLoading={isFileLoading}
-              onToggleSelected={(id) => void handleToggleFile(id)}
-              onViewModeChange={(nextMode) => void handleInspectorModeChange(nextMode)}
-            />
-          </Suspense>
+          {fileDiff || filePreview || isFileLoading ? (
+            <Suspense fallback={<InspectorFallback />}>
+              <FileInspector
+                diff={fileDiff}
+                preview={filePreview}
+                viewMode={inspectorMode}
+                selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
+                isLoading={isFileLoading}
+                onToggleSelected={(id) => void handleToggleFile(id)}
+                onViewModeChange={(nextMode) => void handleInspectorModeChange(nextMode)}
+              />
+            </Suspense>
+          ) : (
+            <EmptyInspector />
+          )}
         </section>
       </section>
 
@@ -1213,11 +1332,7 @@ export default function App() {
 
       <footer className="status-bar">
         <span className={error ? "status-error" : ""}>{error || status}</span>
-        <span>
-          {summary
-            ? `${shortSha(summary.resolved.leftRev)} -> ${shortSha(summary.resolved.rightRev)}`
-            : "Open a repository"}
-        </span>
+        <span>{repo ? `Opened ${repo.root}` : "Open a repository"}</span>
       </footer>
 
       <SettingsSheet
@@ -1250,24 +1365,38 @@ function EndpointField({
   commit,
   refs,
   commits,
+  hasMoreCommits,
+  isLoadingMoreCommits,
   disabled,
   onBranchChange,
   onCommitChange,
+  onLoadMoreCommits,
 }: {
   label: string;
   branch: string;
   commit: string;
   refs: RefInfo[];
   commits: CommitInfo[];
+  hasMoreCommits: boolean;
+  isLoadingMoreCommits: boolean;
   disabled: boolean;
   onBranchChange: (value: string) => void;
   onCommitChange: (value: string) => void;
+  onLoadMoreCommits: () => void;
 }) {
   return (
     <div className="endpoint-field">
       <span className="endpoint-label">{label}</span>
       <BranchField value={branch} refs={refs} disabled={disabled} onChange={onBranchChange} />
-      <CommitField value={commit} commits={commits} disabled={disabled || !branch} onChange={onCommitChange} />
+      <CommitField
+        value={commit}
+        commits={commits}
+        disabled={disabled || !branch}
+        hasMore={hasMoreCommits}
+        isLoadingMore={isLoadingMoreCommits}
+        onChange={onCommitChange}
+        onLoadMore={onLoadMoreCommits}
+      />
     </div>
   );
 }
@@ -1283,27 +1412,87 @@ function BranchField({
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredRefs = useMemo(
+    () =>
+      refs.filter((ref) => {
+        if (!normalizedQuery) {
+          return true;
+        }
+        return [ref.name, ref.subject, ref.author, ref.target]
+          .filter(Boolean)
+          .some((field) => field?.toLowerCase().includes(normalizedQuery));
+      }),
+    [normalizedQuery, refs],
+  );
+  const localRefs = filteredRefs.filter((ref) => ref.kind === "local");
+  const remoteRefs = filteredRefs.filter((ref) => ref.kind === "remote");
+
   return (
-    <Select value={value} disabled={disabled} onValueChange={onChange}>
-      <SelectTrigger className="branch-trigger">
-        <SelectValue placeholder="Select branch" />
-      </SelectTrigger>
-      <SelectContent align="start" className="branch-select-content">
-        <SelectGroup>
-          {refs.map((ref) => (
-            <SelectItem className="branch-select-item" key={ref.fullName} value={ref.name}>
-              <span className="branch-item">
-                <span className="branch-main">{ref.name}</span>
-                <span className="branch-meta">
-                  {shortSha(ref.target)} · {ref.author ?? "Unknown"} ·{" "}
-                  {formatCommitDate(ref.lastCommitTimestamp)} · {ref.subject ?? "No subject"}
-                </span>
-              </span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" className="branch-trigger" disabled={disabled}>
+          <span className="trigger-main">{value || "Select branch"}</span>
+          <ChevronDown size={14} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="branch-select-content">
+        <div className="dropdown-search">
+          <Search size={13} />
+          <Input
+            value={query}
+            placeholder="Search branches"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => event.stopPropagation()}
+          />
+        </div>
+        <BranchGroup label="Local branches" refs={localRefs} value={value} onChange={onChange} />
+        <BranchGroup label="Remote branches" refs={remoteRefs} value={value} onChange={onChange} />
+        {filteredRefs.length === 0 ? (
+          <div className="dropdown-empty">No branches found</div>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function BranchGroup({
+  label,
+  refs,
+  value,
+  onChange,
+}: {
+  label: string;
+  refs: RefInfo[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  if (refs.length === 0) {
+    return null;
+  }
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      {refs.map((ref) => (
+        <DropdownMenuItem
+          className="branch-select-item"
+          key={ref.fullName}
+          onSelect={() => onChange(ref.name)}
+        >
+          <span className="branch-item">
+            <span className="branch-main">
+              {ref.name}
+              {ref.name === value ? <span className="selected-marker">selected</span> : null}
+            </span>
+            <span className="branch-meta">
+              {shortSha(ref.target)} · {ref.author ?? "Unknown"} ·{" "}
+              {formatCommitDate(ref.lastCommitTimestamp)} · {ref.subject ?? "No subject"}
+            </span>
+          </span>
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenuGroup>
   );
 }
 
@@ -1311,42 +1500,108 @@ function CommitField({
   value,
   commits,
   disabled,
+  hasMore,
+  isLoadingMore,
   onChange,
+  onLoadMore,
 }: {
   value: string;
   commits: CommitInfo[];
   disabled: boolean;
+  hasMore: boolean;
+  isLoadingMore: boolean;
   onChange: (value: string) => void;
+  onLoadMore: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const selectedCommit = commits.find((commit) => commit.sha === value);
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredCommits = useMemo(
+    () =>
+      commits.filter((commit) => {
+        if (!normalizedQuery) {
+          return true;
+        }
+        return [commit.sha, commit.shortSha, commit.subject, commit.author].some((field) =>
+          field.toLowerCase().includes(normalizedQuery),
+        );
+      }),
+    [commits, normalizedQuery],
+  );
+
   return (
-    <Select value={value || "tip"} disabled={disabled} onValueChange={onChange}>
-      <SelectTrigger className="commit-trigger">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="start" className="commit-select-content">
-        <SelectGroup>
-          <SelectItem className="commit-select-item" value="tip">
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" className="commit-trigger" disabled={disabled}>
+          <span className="trigger-main">
+            {selectedCommit
+              ? `${selectedCommit.shortSha} ${selectedCommit.subject}`
+              : value
+                ? shortSha(value)
+                : "Latest commit"}
+          </span>
+          <ChevronDown size={14} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="commit-select-content">
+        <div className="dropdown-search">
+          <Search size={13} />
+          <Input
+            value={query}
+            placeholder="Search SHA, subject, author"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => event.stopPropagation()}
+          />
+        </div>
+        <DropdownMenuGroup>
+          <DropdownMenuItem className="commit-select-item" onSelect={() => onChange("tip")}>
             <span className="commit-item">
-              <span className="commit-main">Latest commit</span>
+              <span className="commit-main">
+                Latest
+                {!value ? <span className="selected-marker">selected</span> : null}
+              </span>
               <span className="commit-meta">Use current tip of selected branch</span>
             </span>
-          </SelectItem>
-          {commits.map((commit) => (
-            <SelectItem className="commit-select-item" key={commit.sha} value={commit.sha}>
+          </DropdownMenuItem>
+          {filteredCommits.map((commit) => (
+            <DropdownMenuItem
+              className="commit-select-item"
+              key={commit.sha}
+              onSelect={() => onChange(commit.sha)}
+            >
               <span className="commit-item">
                 <span className="commit-main">
                   <span className="commit-sha">{commit.shortSha}</span>
                   <span className="commit-subject">{commit.subject}</span>
+                  {commit.sha === value ? <span className="selected-marker">selected</span> : null}
                 </span>
                 <span className="commit-meta">
                   {commit.author} · {formatCommitDate(commit.timestamp)}
                 </span>
               </span>
-            </SelectItem>
+            </DropdownMenuItem>
           ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+          {filteredCommits.length === 0 ? (
+            <div className="dropdown-empty">No commits found in loaded history</div>
+          ) : null}
+          {hasMore ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="load-more-commits"
+                disabled={isLoadingMore}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  onLoadMore();
+                }}
+              >
+                {isLoadingMore ? "Loading..." : "Load more commits"}
+              </DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -1418,6 +1673,14 @@ function InspectorFallback() {
   );
 }
 
+function EmptyInspector() {
+  return (
+    <div className="empty-detail">
+      <span>Select a file to open Diff, Result, or Content.</span>
+    </div>
+  );
+}
+
 function chooseBaseBranch(branches: string[]) {
   return (
     branches.find((branch) => branch === "main") ??
@@ -1433,6 +1696,30 @@ function validBranch(value: string | undefined, branches: string[]) {
 
 function validCommit(value: string | undefined, commits: CommitInfo[]) {
   return value && commits.some((commit) => commit.sha === value) ? value : "";
+}
+
+function appendUniqueCommits(current: CommitInfo[], next: CommitInfo[]) {
+  const seen = new Set(current.map((commit) => commit.sha));
+  return [
+    ...current,
+    ...next.filter((commit) => {
+      if (seen.has(commit.sha)) {
+        return false;
+      }
+      seen.add(commit.sha);
+      return true;
+    }),
+  ];
+}
+
+function formatBytes(bytes: number) {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${Math.ceil(bytes / 1024).toLocaleString()} KB`;
+  }
+  return `${bytes.toLocaleString()} B`;
 }
 
 function toggleSnapshot(snapshot: SelectionSnapshot, id: FileId): SelectionSnapshot {

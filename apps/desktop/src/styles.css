@@ -178,8 +178,10 @@ textarea {
 .commit-trigger {
   width: 100%;
   min-width: 0;
+  justify-content: space-between;
 }
 
+.trigger-main,
 .branch-trigger [data-slot="select-value"],
 .commit-trigger [data-slot="select-value"],
 .prompt-template-trigger [data-slot="select-value"] {
@@ -203,6 +205,8 @@ textarea {
 .branch-select-content,
 .commit-select-content {
   width: min(680px, calc(100vw - 24px));
+  max-height: 360px;
+  overflow: auto;
 }
 
 .branch-select-item,
@@ -227,6 +231,44 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dropdown-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px -4px 4px;
+  border-bottom: 1px solid var(--border);
+  background: #21252b;
+  padding: 6px;
+}
+
+.dropdown-search input {
+  height: 28px;
+  border: 0;
+  background: transparent;
+}
+
+.dropdown-empty {
+  padding: 8px 10px;
+  color: #8f97a6;
+  font-size: 12px;
+}
+
+.selected-marker {
+  margin-left: 8px;
+  color: #61afef;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.load-more-commits {
+  justify-content: center;
+  color: #61afef;
 }
 
 .branch-main,
@@ -841,11 +883,21 @@ textarea {
 
 .prompt-template-actions {
   display: flex;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .template-select-trigger {
   width: 100%;
+}
+
+.template-editor {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #1f232b;
+  padding: 10px;
 }
 
 .template-body-textarea {

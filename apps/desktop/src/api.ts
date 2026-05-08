@@ -140,6 +140,22 @@ export type ContextBuildResult = {
   prompt: string;
   diffFileCount: number;
   contextFileCount: number;
+  bytes: number;
+  truncated: boolean;
+  warnings: string[];
+};
+
+export type ContextSaveResult = {
+  diffFileCount: number;
+  contextFileCount: number;
+  bytes: number;
+  truncated: boolean;
+  warnings: string[];
+};
+
+export type BuildContextLimits = {
+  maxPromptBytes?: number;
+  previewLimitBytes?: number;
 };
 
 export function openRepo(path: string) {
@@ -187,10 +203,29 @@ export function updateSelection(repoId: string, op: SelectionOp) {
   return invoke<SelectionSnapshot>("update_selection", { repoId, op });
 }
 
-export function buildReviewContext(repoId: string, instruction: string, templateBody?: string) {
+export function buildReviewContext(
+  repoId: string,
+  instruction: string,
+  templateBody?: string,
+  limits: BuildContextLimits = {},
+) {
   return invoke<ContextBuildResult>("build_review_context", {
     repoId,
-    options: { instruction, templateBody },
+    options: { instruction, templateBody, ...limits },
+  });
+}
+
+export function saveReviewContextToFile(
+  repoId: string,
+  path: string,
+  instruction: string,
+  templateBody?: string,
+  limits: BuildContextLimits = {},
+) {
+  return invoke<ContextSaveResult>("save_review_context_to_file", {
+    repoId,
+    path,
+    options: { instruction, templateBody, ...limits },
   });
 }
 
