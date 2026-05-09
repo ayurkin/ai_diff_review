@@ -17,7 +17,6 @@ import {
   type RefInfo,
   type RepoSnapshot,
   type SelectionSnapshot,
-  setDiffSpec,
   updateSelection,
 } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
@@ -27,7 +26,6 @@ import {
   appendUniqueCommits,
   chooseBaseBranch,
   clampSidebarWidth,
-  defaultExpandedForDiff,
   DEFAULT_PROMPT_DRAFT,
   diffKey,
   EMPTY_EXPANDED,
@@ -58,6 +56,7 @@ import {
   toReviewSettings,
 } from "@/lib/settings";
 import { CompareBar } from "@/features/compare/CompareBar";
+import { refreshDiffState } from "@/features/compare/refreshDiffState";
 import { FileSidebar } from "@/features/files/FileSidebar";
 import { InspectorPane } from "@/features/inspector/InspectorPane";
 import { PromptBar } from "@/features/prompt/PromptBar";
@@ -198,12 +197,17 @@ export default function App() {
     () => buildTreeRows(visibleFiles, expandedFolders[activeTab], selectedSet, search, staleSet),
     [activeTab, expandedFolders, search, selectedSet, staleSet, visibleFiles],
   );
+  const treeRowHeight = useMemo(
+    () => Math.max(22, Math.round(settings.uiFontSize * 2)),
+    [settings.uiFontSize],
+  );
   const appShellStyle = useMemo(
     () =>
       ({
         "--ui-font-size": `${settings.uiFontSize}px`,
+        "--tree-row-height": `${treeRowHeight}px`,
       }) as CSSProperties,
-    [settings.uiFontSize],
+    [settings.uiFontSize, treeRowHeight],
   );
 
   usePromptDraftPersistence({
@@ -468,102 +472,36 @@ export default function App() {
     restoreWorkspace?: RepoWorkspaceState,
     options: { autoOpenFirst?: boolean; deferOpen?: boolean } = { autoOpenFirst: true },
   ) {
-    if (!base || !compare) {
-      return;
-    }
-    const requestId = diffLoadSeq.current + 1;
-    diffLoadSeq.current = requestId;
-    const diffResult = await setDiffSpec(
+    await refreshDiffState({
+      repoRoot,
       repoId,
-      {
-        base: { branch: base, commit: baseSha || undefined },
-        compare: { branch: compare, commit: compareSha || undefined },
-        mode: nextMode,
-        renameDetection: nextRenameDetection,
-      },
-      activeSettings,
-    );
-    if (diffLoadSeq.current !== requestId) {
-      return;
-    }
-    let nextSelection = diffResult.selection;
-    const key = diffKey(diffResult.summary);
-    const workspaceForPrompt = restoreWorkspace ?? settings.workspacesByRepo[repoRoot];
-    setPromptDraft(
-      workspaceForPrompt?.promptDraftByDiffKey?.[key] ??
-        settings.lastInstruction ??
-        DEFAULT_PROMPT_DRAFT,
-    );
-    const restoredPaths = restoreWorkspace?.selectedPathsByDiffKey?.[key];
-    if (restoredPaths) {
-      await updateSelection(repoId, { type: "clear" });
-      nextSelection = restoredPaths.length
-        ? await updateSelection(repoId, {
-            type: "setMany",
-            fileIds: restoredPaths.map((path) => ({ repoId, path })),
-            selected: true,
-          })
-        : await updateSelection(repoId, { type: "clear" });
-      if (diffLoadSeq.current !== requestId) {
-        return;
-      }
-    }
-    setSummary(diffResult.summary);
-    setSelection(nextSelection);
-    setProjectFiles([]);
-    setProjectLoadedForKey("");
-
-    const preferredOpen = preferredPath
-      ? diffResult.summary.files.find((file) => file.path === preferredPath)
-      : undefined;
-    const nextOpen = preferredOpen ?? (options.autoOpenFirst ? diffResult.summary.files[0] : undefined);
-    setExpandedForTab(
-      "diff",
-      defaultExpandedForDiff(diffResult.summary.files.map((file) => file.path)),
-    );
-    if (nextOpen) {
-      const treeFile = diffToTreeFile(nextOpen);
-      const restoredMode = restoreWorkspace?.fileViewModeByPath?.[nextOpen.path] ?? "diff";
-      const openFile = () => void loadFileDetails(repoId, treeFile, restoredMode, key);
-      if (options.deferOpen) {
-        window.setTimeout(openFile, 150);
-      } else {
-        await loadFileDetails(repoId, treeFile, restoredMode, key);
-      }
-      persistWorkspaceForRepo(
-        repoRoot,
-        {
-          targetBranch: base,
-          sourceBranch: compare,
-          targetCommit: baseSha || undefined,
-          sourceCommit: compareSha || undefined,
-          comparisonMode: nextMode,
-          openedPath: nextOpen.path,
-        },
-        nextSelection,
-        diffResult.summary,
-      );
-    } else {
-      fileLoadSeq.current += 1;
-      setFileDiff(null);
-      setFilePreview(null);
-      setOpenedPath("");
-      setIsFileLoading(false);
-      setInspectorMode("diff");
-      persistWorkspaceForRepo(
-        repoRoot,
-        {
-          targetBranch: base,
-          sourceBranch: compare,
-          targetCommit: baseSha || undefined,
-          sourceCommit: compareSha || undefined,
-          comparisonMode: nextMode,
-          openedPath: undefined,
-        },
-        nextSelection,
-        diffResult.summary,
-      );
-    }
+      base,
+      compare,
+      baseSha,
+      compareSha,
+      mode: nextMode,
+      renameDetection: nextRenameDetection,
+      reviewSettings: activeSettings,
+      preferredPath,
+      restoreWorkspace,
+      options,
+      settings,
+      diffLoadSeq,
+      fileLoadSeq,
+      setPromptDraft,
+      setSummary,
+      setSelection,
+      setProjectFiles,
+      setProjectLoadedForKey,
+      setFileDiff,
+      setFilePreview,
+      setOpenedPath,
+      setIsFileLoading,
+      setInspectorMode,
+      setExpandedForTab,
+      loadFileDetails,
+      persistWorkspaceForRepo,
+    });
   }
 
   async function loadFileDetails(
@@ -897,6 +835,7 @@ export default function App() {
           activePath={openedPath}
           activeTab={activeTab}
           search={search}
+          rowHeight={treeRowHeight}
           visibleFiles={visibleFiles}
           diffCount={diffFiles.length}
           projectCount={projectTreeFiles.length}

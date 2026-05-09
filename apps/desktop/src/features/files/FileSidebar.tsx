@@ -16,6 +16,7 @@ type FileSidebarProps = {
   activePath: string;
   activeTab: TabKey;
   search: string;
+  rowHeight: number;
   visibleFiles: TreeFile[];
   diffCount: number;
   projectCount: number;
@@ -40,6 +41,7 @@ export function FileSidebar({
   activePath,
   activeTab,
   search,
+  rowHeight,
   visibleFiles,
   diffCount,
   projectCount,
@@ -130,6 +132,7 @@ export function FileSidebar({
         rows={rows}
         selected={selected}
         activePath={activePath}
+        rowHeight={rowHeight}
         showPathContext={Boolean(search.trim())}
         onToggleFile={onToggleFile}
         onToggleFolder={onToggleFolder}

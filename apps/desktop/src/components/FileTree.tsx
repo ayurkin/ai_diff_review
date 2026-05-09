@@ -16,6 +16,7 @@ type FileTreeProps = {
   rows: TreeRow[];
   selected: Set<string>;
   activePath?: string;
+  rowHeight: number;
   showPathContext?: boolean;
   onToggleFile: (id: FileId) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
@@ -27,6 +28,7 @@ export function FileTree({
   rows,
   selected,
   activePath,
+  rowHeight,
   showPathContext = false,
   onToggleFile,
   onToggleFolder,
@@ -37,7 +39,7 @@ export function FileTree({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 26,
+    estimateSize: () => rowHeight,
     overscan: 18,
   });
 
@@ -65,6 +67,7 @@ export function FileTree({
                 style={{
                   transform: `translateY(${virtualRow.start}px)`,
                   paddingLeft: row.depth * 12 + 6,
+                  height: rowHeight,
                 }}
               >
                 <button
@@ -109,6 +112,7 @@ export function FileTree({
               style={{
                 transform: `translateY(${virtualRow.start}px)`,
                 paddingLeft: row.depth * 12 + 6,
+                height: rowHeight,
               }}
             >
               <span className="tree-disclosure-spacer" />

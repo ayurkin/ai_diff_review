@@ -140,7 +140,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  height: 26px;
+  height: var(--tree-row-height, 26px);
   display: grid;
   align-items: center;
   gap: 3px;

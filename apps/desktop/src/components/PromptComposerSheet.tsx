@@ -1,5 +1,5 @@
 import { Clipboard, CopyPlus, Eye, FileDown, RotateCcw, Trash2, WandSparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DesktopSettings, PromptSnippet } from "@/lib/settings";
 import {
   builtInPromptSnippets,
@@ -202,182 +202,300 @@ export function PromptComposerSheet({
         <ScrollArea className="prompt-composer-scroll">
           <div className="prompt-composer-content">
             <section className="prompt-editor-section">
-              <div className="prompt-editor-toolbar">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="sm">
-                      <WandSparkles size={14} />
-                      Insert snippet
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="snippet-menu">
-                    <DropdownMenuLabel>Built-in snippets</DropdownMenuLabel>
-                    <DropdownMenuGroup>
-                      {draftSettings.promptSnippets.map((snippet) => (
-                        <DropdownMenuItem
-                          key={snippet.id}
-                          onSelect={() => insertSnippet(snippet)}
-                        >
-                          {snippet.name}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowSnippetManager((current) => !current)}
-                >
-                  Manage snippets
-                </Button>
-                <span className="prompt-editor-meta">
-                  {draftPrompt.length.toLocaleString()}/{MAX_INSTRUCTION_CHARS.toLocaleString()} chars ·{" "}
-                  {selectedCount.toLocaleString()} selected · {selectedTokenLabel} tokens
-                </span>
-              </div>
-              <Textarea
-                ref={textareaRef}
-                className="prompt-editor-textarea"
-                value={draftPrompt}
-                maxLength={MAX_INSTRUCTION_CHARS}
-                onPaste={(event) => {
-                  const text = event.clipboardData.getData("text");
-                  if (text.length > MAX_INSTRUCTION_CHARS) {
-                    event.preventDefault();
-                    onError("Prompt draft is limited to 20,000 characters.");
-                  }
-                }}
-                onChange={(event) => updatePrompt(event.target.value)}
+              <PromptEditor
+                promptSnippets={draftSettings.promptSnippets}
+                draftPrompt={draftPrompt}
+                selectedCount={selectedCount}
+                selectedTokenLabel={selectedTokenLabel}
+                textareaRef={textareaRef}
+                onInsertSnippet={insertSnippet}
+                onPromptChange={updatePrompt}
+                onToggleSnippetManager={() =>
+                  setShowSnippetManager((current) => !current)
+                }
+                onError={onError}
               />
             </section>
 
             {showSnippetManager ? (
-              <section className="snippet-manager">
-                <div className="prompt-section-head">
-                  <h3>Snippets</h3>
-                  <div className="prompt-template-actions">
-                    <Button type="button" size="sm" variant="outline" onClick={addSnippetCopy}>
-                      <CopyPlus size={14} />
-                      Create editable copy
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={resetBuiltIns}>
-                      <RotateCcw size={14} />
-                      Reset built-ins
-                    </Button>
-                  </div>
-                </div>
-                <Select
-                  value={draftSettings.selectedSnippetId ?? DEFAULT_SNIPPET_ID}
-                  onValueChange={(selectedSnippetId) =>
-                    setDraftSettings({ ...draftSettings, selectedSnippetId })
-                  }
-                >
-                  <SelectTrigger className="template-select-trigger">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start">
-                    <SelectGroup>
-                      {draftSettings.promptSnippets.map((snippet) => (
-                        <SelectItem key={snippet.id} value={snippet.id}>
-                          {snippet.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <div className="snippet-editor">
-                  <div className="prompt-section-head">
-                    <h3>{canEditSelected ? "Edit custom snippet" : "Built-in snippet"}</h3>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={!canEditSelected}
-                      onClick={deleteSnippet}
-                    >
-                      <Trash2 size={14} />
-                      Delete custom
-                    </Button>
-                  </div>
-                  <Input
-                    value={selectedSnippet?.name ?? ""}
-                    disabled={!canEditSelected}
-                    onChange={(event) => updateSelectedSnippet({ name: event.target.value })}
-                  />
-                  <Textarea
-                    className="snippet-body-textarea"
-                    value={selectedSnippet?.body ?? ""}
-                    disabled={!canEditSelected}
-                    onChange={(event) => updateSelectedSnippet({ body: event.target.value })}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="snippet-save-button"
-                  onClick={() => saveSnippetSettings()}
-                >
-                  Save snippets
-                </Button>
-              </section>
+              <SnippetManager
+                draftSettings={draftSettings}
+                selectedSnippet={selectedSnippet}
+                canEditSelected={Boolean(canEditSelected)}
+                onSelectSnippet={(selectedSnippetId) =>
+                  setDraftSettings({ ...draftSettings, selectedSnippetId })
+                }
+                onAddSnippetCopy={addSnippetCopy}
+                onResetBuiltIns={resetBuiltIns}
+                onUpdateSelectedSnippet={updateSelectedSnippet}
+                onDeleteSnippet={deleteSnippet}
+                onSaveSnippetSettings={() => saveSnippetSettings()}
+              />
             ) : null}
 
             {preview ? (
-              <section className="prompt-preview-section">
-                <div className="prompt-section-head">
-                  <h3>Final prompt preview</h3>
-                  <span>First 100 KB</span>
-                </div>
-                <pre className="prompt-preview-box">{preview}</pre>
-              </section>
+              <PromptPreview preview={preview} />
             ) : null}
           </div>
         </ScrollArea>
 
-        <SheetFooter>
-          <Button type="button" variant="outline" onClick={closeComposer}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={selectedCount === 0 || isBusy}
-            onClick={() => {
-              saveSnippetSettings();
-              onPreview(normalizeSettings(draftSettings), draftPrompt);
-            }}
-          >
-            <Eye size={14} />
-            Preview final prompt
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={selectedCount === 0 || isBusy}
-            onClick={() => {
-              saveSnippetSettings();
-              onSavePrompt(draftPrompt);
-            }}
-          >
-            <FileDown size={14} />
-            Save Prompt
-          </Button>
-          <Button
-            type="button"
-            className="primary-action"
-            disabled={selectedCount === 0 || isBusy}
-            onClick={() => {
-              saveSnippetSettings();
-              onCopyPrompt(draftPrompt);
-            }}
-          >
-            <Clipboard size={14} />
-            Copy Prompt
-          </Button>
-        </SheetFooter>
+        <PromptComposerFooter
+          draftSettings={draftSettings}
+          draftPrompt={draftPrompt}
+          selectedCount={selectedCount}
+          isBusy={isBusy}
+          onClose={closeComposer}
+          onSaveSnippetSettings={saveSnippetSettings}
+          onPreview={onPreview}
+          onSavePrompt={onSavePrompt}
+          onCopyPrompt={onCopyPrompt}
+        />
       </SheetContent>
     </Sheet>
+  );
+}
+
+type PromptEditorProps = {
+  promptSnippets: PromptSnippet[];
+  draftPrompt: string;
+  selectedCount: number;
+  selectedTokenLabel: string;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  onInsertSnippet: (snippet: PromptSnippet) => void;
+  onPromptChange: (value: string) => void;
+  onToggleSnippetManager: () => void;
+  onError: (message: string) => void;
+};
+
+function PromptEditor({
+  promptSnippets,
+  draftPrompt,
+  selectedCount,
+  selectedTokenLabel,
+  textareaRef,
+  onInsertSnippet,
+  onPromptChange,
+  onToggleSnippetManager,
+  onError,
+}: PromptEditorProps) {
+  return (
+    <>
+      <div className="prompt-editor-toolbar">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm">
+              <WandSparkles size={14} />
+              Insert snippet
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="snippet-menu">
+            <DropdownMenuLabel>Built-in snippets</DropdownMenuLabel>
+            <DropdownMenuGroup>
+              {promptSnippets.map((snippet) => (
+                <DropdownMenuItem key={snippet.id} onSelect={() => onInsertSnippet(snippet)}>
+                  {snippet.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button type="button" variant="ghost" size="sm" onClick={onToggleSnippetManager}>
+          Manage snippets
+        </Button>
+        <span className="prompt-editor-meta">
+          {draftPrompt.length.toLocaleString()}/{MAX_INSTRUCTION_CHARS.toLocaleString()} chars
+          {" · "}
+          {selectedCount.toLocaleString()} selected · {selectedTokenLabel} tokens
+        </span>
+      </div>
+      <Textarea
+        ref={textareaRef}
+        className="prompt-editor-textarea"
+        value={draftPrompt}
+        maxLength={MAX_INSTRUCTION_CHARS}
+        onPaste={(event) => {
+          const text = event.clipboardData.getData("text");
+          if (text.length > MAX_INSTRUCTION_CHARS) {
+            event.preventDefault();
+            onError("Prompt draft is limited to 20,000 characters.");
+          }
+        }}
+        onChange={(event) => onPromptChange(event.target.value)}
+      />
+    </>
+  );
+}
+
+type SnippetManagerProps = {
+  draftSettings: DesktopSettings;
+  selectedSnippet: PromptSnippet | undefined;
+  canEditSelected: boolean;
+  onSelectSnippet: (selectedSnippetId: string) => void;
+  onAddSnippetCopy: () => void;
+  onResetBuiltIns: () => void;
+  onUpdateSelectedSnippet: (patch: Partial<PromptSnippet>) => void;
+  onDeleteSnippet: () => void;
+  onSaveSnippetSettings: () => void;
+};
+
+function SnippetManager({
+  draftSettings,
+  selectedSnippet,
+  canEditSelected,
+  onSelectSnippet,
+  onAddSnippetCopy,
+  onResetBuiltIns,
+  onUpdateSelectedSnippet,
+  onDeleteSnippet,
+  onSaveSnippetSettings,
+}: SnippetManagerProps) {
+  return (
+    <section className="snippet-manager">
+      <div className="prompt-section-head">
+        <h3>Snippets</h3>
+        <div className="prompt-template-actions">
+          <Button type="button" size="sm" variant="outline" onClick={onAddSnippetCopy}>
+            <CopyPlus size={14} />
+            Create editable copy
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onResetBuiltIns}>
+            <RotateCcw size={14} />
+            Reset built-ins
+          </Button>
+        </div>
+      </div>
+      <Select
+        value={draftSettings.selectedSnippetId ?? DEFAULT_SNIPPET_ID}
+        onValueChange={onSelectSnippet}
+      >
+        <SelectTrigger className="template-select-trigger">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="start">
+          <SelectGroup>
+            {draftSettings.promptSnippets.map((snippet) => (
+              <SelectItem key={snippet.id} value={snippet.id}>
+                {snippet.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <div className="snippet-editor">
+        <div className="prompt-section-head">
+          <h3>{canEditSelected ? "Edit custom snippet" : "Built-in snippet"}</h3>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={!canEditSelected}
+            onClick={onDeleteSnippet}
+          >
+            <Trash2 size={14} />
+            Delete custom
+          </Button>
+        </div>
+        <Input
+          value={selectedSnippet?.name ?? ""}
+          disabled={!canEditSelected}
+          onChange={(event) => onUpdateSelectedSnippet({ name: event.target.value })}
+        />
+        <Textarea
+          className="snippet-body-textarea"
+          value={selectedSnippet?.body ?? ""}
+          disabled={!canEditSelected}
+          onChange={(event) => onUpdateSelectedSnippet({ body: event.target.value })}
+        />
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        className="snippet-save-button"
+        onClick={onSaveSnippetSettings}
+      >
+        Save snippets
+      </Button>
+    </section>
+  );
+}
+
+function PromptPreview({ preview }: { preview: string }) {
+  return (
+    <section className="prompt-preview-section">
+      <div className="prompt-section-head">
+        <h3>Final prompt preview</h3>
+        <span>First 100 KB</span>
+      </div>
+      <pre className="prompt-preview-box">{preview}</pre>
+    </section>
+  );
+}
+
+type PromptComposerFooterProps = {
+  draftSettings: DesktopSettings;
+  draftPrompt: string;
+  selectedCount: number;
+  isBusy: boolean;
+  onClose: () => void;
+  onSaveSnippetSettings: (settings?: DesktopSettings) => void;
+  onPreview: (settings: DesktopSettings, promptDraft: string) => void;
+  onSavePrompt: (promptDraft: string) => void;
+  onCopyPrompt: (promptDraft: string) => void;
+};
+
+function PromptComposerFooter({
+  draftSettings,
+  draftPrompt,
+  selectedCount,
+  isBusy,
+  onClose,
+  onSaveSnippetSettings,
+  onPreview,
+  onSavePrompt,
+  onCopyPrompt,
+}: PromptComposerFooterProps) {
+  const disabled = selectedCount === 0 || isBusy;
+  return (
+    <SheetFooter>
+      <Button type="button" variant="outline" onClick={onClose}>
+        Cancel
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => {
+          onSaveSnippetSettings();
+          onPreview(normalizeSettings(draftSettings), draftPrompt);
+        }}
+      >
+        <Eye size={14} />
+        Preview final prompt
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => {
+          onSaveSnippetSettings();
+          onSavePrompt(draftPrompt);
+        }}
+      >
+        <FileDown size={14} />
+        Save Prompt
+      </Button>
+      <Button
+        type="button"
+        className="primary-action"
+        disabled={disabled}
+        onClick={() => {
+          onSaveSnippetSettings();
+          onCopyPrompt(draftPrompt);
+        }}
+      >
+        <Clipboard size={14} />
+        Copy Prompt
+      </Button>
+    </SheetFooter>
   );
 }
