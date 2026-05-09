@@ -27,6 +27,8 @@ npm run desktop:build
 
 The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets under `apps/desktop/src-tauri/icons/` so a clean checkout can reproduce dependency resolution and app bundling.
 
+See `docs/distribution.md` for the internal macOS DMG flow, Git requirement, and signing/notarization notes. See `docs/release-checklist.md` for release smoke checks and `docs/architecture.md` for the monorepo layout.
+
 ## Development Commands
 
 - `npm run compile` - compile the VS Code extension TypeScript output to `apps/vscode-extension/out/`.
@@ -58,6 +60,6 @@ Manual extension testing still uses VS Code's Extension Development Host.
 
 ## Requirements
 
-- Git available on `PATH`.
+- Git available through `/usr/bin/git`, Homebrew Git, or `PATH`.
 - Node.js and npm for frontend and extension development.
 - Rust and Cargo for shared core, CLI, and Tauri builds.
