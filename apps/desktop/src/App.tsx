@@ -1,4 +1,3 @@
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   type CommitInfo,
@@ -8,46 +7,25 @@ import {
   fileKey,
   type FileDiff,
   type FilePreview,
-  listCommits,
-  listProjectFiles,
-  listRefs,
-  openRepo,
-  type ProjectFile,
   type RefInfo,
   type RepoSnapshot,
-  type SelectionSnapshot,
 } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { PromptComposerSheet } from "@/components/PromptComposerSheet";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import {
-  chooseBaseBranch,
   clampSidebarWidth,
   DEFAULT_PROMPT_DRAFT,
-  diffKey,
-  EMPTY_EXPANDED,
-  EMPTY_SELECTION,
   expandedParentFolders,
   type TabKey,
   type ToastState,
-  validBranch,
-  validCommit,
 } from "@/lib/appState";
-import {
-  buildFileMap,
-  buildTreeRows,
-  diffToTreeFile,
-  formatTokens,
-  projectToTreeFile,
-  selectedRowsFromMaps,
-  type TreeFile,
-} from "@/lib/fileTree";
+import { formatTokens, type TreeFile } from "@/lib/fileTree";
 import {
   DEFAULT_SETTINGS,
   type DesktopSettings,
   normalizeInstruction,
   type RepoWorkspaceState,
-  rememberRepo,
   saveDesktopSettings,
   toReviewSettings,
 } from "@/lib/settings";
@@ -63,9 +41,11 @@ import {
 import { refreshDiffState } from "@/features/compare/refreshDiffState";
 import { FileSidebar } from "@/features/files/FileSidebar";
 import { setManySelection, toggleFileSelection } from "@/features/files/selectionActions";
+import { useFileTreeController } from "@/features/files/useFileTreeController";
 import { InspectorPane } from "@/features/inspector/InspectorPane";
 import { PromptBar } from "@/features/prompt/PromptBar";
 import { RepositoryBar } from "@/features/repo/RepositoryBar";
+import { chooseRepository, openRepositoryState } from "@/features/repo/repositoryActions";
 import {
   changeInspectorModeState,
   type FileContentCaches,
@@ -98,14 +78,6 @@ export default function App() {
   const [mode, setMode] = useState<DiffMode>("mergeBase");
   const [renameDetection, setRenameDetection] = useState(true);
   const [summary, setSummary] = useState<DiffSummary | null>(null);
-  const [projectFiles, setProjectFiles] = useState<ProjectFile[]>([]);
-  const [projectLoadedForKey, setProjectLoadedForKey] = useState("");
-  const [isProjectLoading, setIsProjectLoading] = useState(false);
-  const [selection, setSelection] = useState<SelectionSnapshot>(EMPTY_SELECTION);
-  const [activeTab, setActiveTab] = useState<TabKey>("diff");
-  const [search, setSearch] = useState("");
-  const [expandedFolders, setExpandedFolders] =
-    useState<Record<TabKey, Set<string>>>(EMPTY_EXPANDED);
   const [openedPath, setOpenedPath] = useState("");
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
@@ -156,51 +128,27 @@ export default function App() {
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
   const branchRefs = refs;
-  const currentDiffKey = useMemo(() => (summary ? diffKey(summary) : ""), [summary]);
-  const selectedSet = useMemo(
-    () => new Set(selection.selected.map(fileKey)),
-    [selection.selected],
-  );
-  const staleSet = useMemo(
-    () => new Set(selection.staleSelected.map(fileKey)),
-    [selection.staleSelected],
-  );
-  const diffFiles = useMemo(
-    () => (summary?.files ?? []).map(diffToTreeFile),
-    [summary?.files],
-  );
-  const diffFileByPath = useMemo(
-    () => new Map(diffFiles.map((file) => [file.path, file])),
-    [diffFiles],
-  );
-  const projectTreeFiles = useMemo(
-    () => projectFiles.map((file) => diffFileByPath.get(file.path) ?? projectToTreeFile(file)),
-    [diffFileByPath, projectFiles],
-  );
-  const allFilesByPath = useMemo(() => {
-    const files = buildFileMap(projectTreeFiles);
-    for (const file of diffFiles) {
-      files.set(file.path, file);
-    }
-    return files;
-  }, [diffFiles, projectTreeFiles]);
-  const selectedTreeFiles = useMemo(
-    () => selectedRowsFromMaps(selection.selected, allFilesByPath, staleSet),
-    [allFilesByPath, selection.selected, staleSet],
-  );
-  const visibleFiles = useMemo(() => {
-    if (activeTab === "project") {
-      return projectTreeFiles;
-    }
-    if (activeTab === "selected") {
-      return selectedTreeFiles;
-    }
-    return diffFiles;
-  }, [activeTab, diffFiles, projectTreeFiles, selectedTreeFiles]);
-  const treeRows = useMemo(
-    () => buildTreeRows(visibleFiles, expandedFolders[activeTab], selectedSet, search, staleSet),
-    [activeTab, expandedFolders, search, selectedSet, staleSet, visibleFiles],
-  );
+  const {
+    activeTab,
+    currentDiffKey,
+    diffFiles,
+    isProjectLoading,
+    projectLoadedForKey,
+    projectTreeFiles,
+    search,
+    selectedSet,
+    selectedTokenTotal,
+    selection,
+    setActiveTab,
+    setExpandedFolders,
+    setExpandedForTab,
+    setProjectFiles,
+    setProjectLoadedForKey,
+    setSearch,
+    setSelection,
+    treeRows,
+    visibleFiles,
+  } = useFileTreeController({ repo, summary, reviewSettings, setError });
   const treeRowHeight = useMemo(
     () => Math.max(22, Math.round(settings.uiFontSize * 2)),
     [settings.uiFontSize],
@@ -221,33 +169,6 @@ export default function App() {
     promptDraft,
     setSettings,
   });
-  const selectedTokenTotal = useMemo(
-    () =>
-      selection.selected.reduce(
-        (sum, id) => sum + (allFilesByPath.get(id.path)?.tokenCount ?? 0),
-        0,
-      ),
-    [allFilesByPath, selection.selected],
-  );
-  useEffect(() => {
-    if (!repo || !summary || activeTab !== "project" || !currentDiffKey || projectLoadedForKey === currentDiffKey) {
-      return;
-    }
-    setIsProjectLoading(true);
-    void listProjectFiles(repo.repoId, undefined, undefined, reviewSettings)
-      .then((files) => {
-        setProjectFiles(files);
-        setProjectLoadedForKey(currentDiffKey);
-        setExpandedFolders((current) => ({
-          ...current,
-          project: new Set(),
-        }));
-      })
-      .catch((caught: unknown) => setError(String(caught)))
-      .finally(() => setIsProjectLoading(false));
-  }, [activeTab, currentDiffKey, projectLoadedForKey, repo, reviewSettings, summary]);
-
-
   const { persistWorkspace, persistWorkspaceForRepo } = useWorkspacePersistence({
     repo,
     selection,
@@ -282,24 +203,34 @@ export default function App() {
     setBaseCommitNextSkip,
     setCompareCommitNextSkip,
   };
+  const repositorySetters = {
+    setSettings,
+    setRepo,
+    setRefs,
+    setSelection,
+    setOpenedPath,
+    setFileDiff,
+    setFilePreview,
+    setInspectorMode,
+    setProjectFiles,
+    setProjectLoadedForKey,
+    setBaseBranch,
+    setCompareBranch,
+    setBaseCommit,
+    setCompareCommit,
+    setBaseCommits,
+    setCompareCommits,
+    setBaseCommitNextSkip,
+    setCompareCommitNextSkip,
+    setMode,
+    setActiveTab,
+    setFileViewModes,
+    setBusy: setIsBusy,
+    setError,
+  };
 
   async function handleChooseRepository() {
-    setError("");
-    try {
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        title: "Choose Repository",
-      });
-      if (typeof selected === "string") {
-        await openRepository(selected);
-      }
-    } catch {
-      const fallback = window.prompt("Repository path", settings.recentRepos[0] ?? "");
-      if (fallback) {
-        await openRepository(fallback);
-      }
-    }
+    await chooseRepository({ settings, openRepository, setError });
   }
 
   function showToast(message: string, kind: "info" | "error" = "info") {
@@ -312,83 +243,17 @@ export default function App() {
     path: string,
     options: { restoreWorkspace?: boolean; settingsOverride?: DesktopSettings } = {},
   ) {
-    const sourceSettings = options.settingsOverride ?? settings;
-    setIsBusy(true);
-    setError("");
-    showToast("Opening repository");
-    try {
-      const opened = await openRepo(path);
-      const nextSettings = rememberRepo(sourceSettings, opened.snapshot.root);
-      const workspace = options.restoreWorkspace
-        ? nextSettings.workspacesByRepo[opened.snapshot.root]
-        : undefined;
-      setSettings(nextSettings);
-      await saveDesktopSettings(nextSettings);
-      setRepo(opened.snapshot);
-      setSelection(opened.selection);
-      setOpenedPath("");
-      setFileDiff(null);
-      setFilePreview(null);
-      setInspectorMode("diff");
-      setProjectFiles([]);
-      setProjectLoadedForKey("");
-      fileContentCaches.current.diffs.clear();
-      fileContentCaches.current.previews.clear();
-
-      const nextRefs = await listRefs(opened.snapshot.repoId);
-      setRefs(nextRefs);
-      const locals = nextRefs.filter((ref) => ref.kind === "local").map((ref) => ref.name);
-      const branchNames = nextRefs.map((ref) => ref.name);
-      const fallbackTarget = chooseBaseBranch(locals.length ? locals : branchNames);
-      const fallbackSource =
-        opened.snapshot.currentBranch && branchNames.includes(opened.snapshot.currentBranch)
-          ? opened.snapshot.currentBranch
-          : branchNames.find((name) => name !== fallbackTarget) ?? fallbackTarget;
-      const nextBase = validBranch(workspace?.targetBranch, branchNames) ?? fallbackTarget;
-      const nextCompare = validBranch(workspace?.sourceBranch, branchNames) ?? fallbackSource;
-      const nextMode = workspace?.comparisonMode ?? mode;
-
-      const [targetCommits, sourceCommits] = await Promise.all([
-        listCommits(opened.snapshot.repoId, nextBase),
-        listCommits(opened.snapshot.repoId, nextCompare),
-      ]);
-      const nextBaseCommit = validCommit(workspace?.targetCommit, targetCommits.commits);
-      const nextCompareCommit = validCommit(workspace?.sourceCommit, sourceCommits.commits);
-
-      setBaseBranch(nextBase);
-      setCompareBranch(nextCompare);
-      setBaseCommit(nextBaseCommit);
-      setCompareCommit(nextCompareCommit);
-      setBaseCommits(targetCommits.commits);
-      setCompareCommits(sourceCommits.commits);
-      setBaseCommitNextSkip(targetCommits.nextSkip);
-      setCompareCommitNextSkip(sourceCommits.nextSkip);
-      setMode(nextMode);
-      setActiveTab(workspace?.activeList ?? "diff");
-      setFileViewModes(workspace?.fileViewModeByPath ?? {});
-      await refreshDiff(
-        opened.snapshot.root,
-        opened.snapshot.repoId,
-        nextBase,
-        nextCompare,
-        nextBaseCommit,
-        nextCompareCommit,
-        nextMode,
-        renameDetection,
-        toReviewSettings(nextSettings),
-        workspace?.openedPath,
-        workspace,
-        {
-          autoOpenFirst: !options.restoreWorkspace,
-          deferOpen: options.restoreWorkspace,
-        },
-      );
-      showToast(`Opened ${opened.snapshot.root}`);
-    } catch (caught) {
-      setError(String(caught));
-    } finally {
-      setIsBusy(false);
-    }
+    await openRepositoryState({
+      path,
+      options,
+      settings,
+      mode,
+      renameDetection,
+      fileContentCaches,
+      setters: repositorySetters,
+      refreshDiff,
+      showToast,
+    });
   }
 
   async function loadMoreCommits(side: "base" | "compare") {
@@ -663,10 +528,6 @@ export default function App() {
     const nextTab = value as TabKey;
     setActiveTab(nextTab);
     persistWorkspace({ activeList: nextTab }, selection);
-  }
-
-  function setExpandedForTab(tab: TabKey, folders: Set<string>) {
-    setExpandedFolders((current) => ({ ...current, [tab]: folders }));
   }
 
   function persistSidebarWidth(width: number) {
