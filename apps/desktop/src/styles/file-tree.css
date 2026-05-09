@@ -1,0 +1,293 @@
+.workspace {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  --sidebar-width: 36vw;
+}
+
+.is-resizing-split .workspace::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split-preview-left, var(--sidebar-width));
+  width: 2px;
+  background: #61afef;
+  box-shadow: 0 0 0 1px rgba(97, 175, 239, 0.22);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--card);
+}
+
+.split-handle {
+  width: 8px;
+  flex: 0 0 8px;
+  height: 100%;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-left: 1px solid rgba(62, 68, 81, 0.3);
+  background: #21252b;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.split-handle:hover,
+.split-handle:focus-visible,
+.is-resizing-split .split-handle {
+  background: rgba(97, 175, 239, 0.22);
+  outline: none;
+}
+
+.is-resizing-split {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.is-resizing-split iframe,
+.is-resizing-split .detail-pane,
+.is-resizing-split .monaco-host {
+  pointer-events: none;
+}
+
+.sidebar-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.search-box {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #1f232b;
+  color: #8f97a6;
+}
+
+.search-box input {
+  height: 26px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.selection-tools {
+  display: flex;
+  gap: 1px;
+}
+
+.file-tabs {
+  width: 100%;
+  height: 38px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  padding: 0;
+}
+
+.file-tabs button {
+  height: 38px;
+  border-radius: 0;
+}
+
+.file-tree {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  scrollbar-color: #6f7785 transparent;
+  scrollbar-width: thin;
+}
+
+.file-tree::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.file-tree::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.file-tree::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: #6f7785;
+  background-clip: content-box;
+}
+
+.tree-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  display: grid;
+  align-items: center;
+  gap: 3px;
+  border-bottom: 1px solid rgba(62, 68, 81, 0.42);
+  color: #abb2bf;
+  cursor: default;
+  user-select: none;
+}
+
+.tree-row:hover,
+.tree-row.is-active {
+  background: #2c313a;
+}
+
+.tree-row.is-selected {
+  color: #d7dae0;
+}
+
+.folder-row {
+  grid-template-columns: 14px 16px minmax(0, 1fr) auto;
+  color: #d7dae0;
+  font-weight: 400;
+}
+
+.file-row {
+  grid-template-columns: 14px 16px minmax(0, 1fr);
+}
+
+.tree-disclosure,
+.tree-disclosure-spacer {
+  width: 14px;
+  height: 100%;
+}
+
+.tree-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #abb2bf;
+}
+
+.tree-disclosure:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.tree-open-target {
+  min-width: 0;
+  height: 100%;
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  text-align: left;
+}
+
+.tree-open-target:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.folder-target {
+  grid-template-columns: 15px minmax(0, 1fr);
+}
+
+.file-target {
+  grid-template-columns: minmax(0, 1fr) 16px auto 16px;
+}
+
+.tree-file-main,
+.tree-name,
+.tree-subpath {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-file-main {
+  display: grid;
+  gap: 1px;
+}
+
+.tree-subpath {
+  color: #6f7785;
+  font-size: 11px;
+}
+
+.tree-folder-metrics,
+.tree-token {
+  color: #8f97a6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.tree-folder-metrics {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-icons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  color: #8f97a6;
+}
+
+.status-letter {
+  min-width: 16px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 750;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.status-added,
+.status-a {
+  color: #98c379;
+}
+
+.status-modified,
+.status-m,
+.status-renamed,
+.status-r,
+.status-copied,
+.status-c {
+  color: #61afef;
+}
+
+.status-deleted,
+.status-d {
+  color: #e06c75;
+}
+
+.status-context {
+  color: #56b6c2;
+}
+
+.status-stale,
+.status-unmerged,
+.status-unknown {
+  color: #e5c07b;
+}

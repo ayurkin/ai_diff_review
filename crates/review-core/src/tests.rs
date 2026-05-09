@@ -1,0 +1,614 @@
+use super::*;
+use std::{ffi::OsStr, fs, path::Path, process::Command};
+use tempfile::TempDir;
+
+struct RepoFixture {
+    dir: TempDir,
+}
+
+impl RepoFixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), ["init"]);
+        run(dir.path(), ["config", "user.email", "test@example.com"]);
+        run(dir.path(), ["config", "user.name", "Test User"]);
+        fs::write(dir.path().join("README.md"), "# Test\n").unwrap();
+        run(dir.path(), ["add", "."]);
+        run(dir.path(), ["commit", "-m", "initial"]);
+        Self { dir }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn client(&self) -> GitClient {
+        GitClient::open(self.path()).unwrap().0
+    }
+}
+
+#[test]
+fn merge_base_diff_detects_branch_changes() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("feature.txt"), "hello\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "feature"]);
+
+    let summary = repo
+        .client()
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(summary.files[0].path, "feature.txt");
+    assert_eq!(summary.files[0].status, FileStatus::Added);
+}
+
+#[test]
+fn exact_diff_supports_two_commits_on_one_branch() {
+    let repo = RepoFixture::new();
+    let first = run(repo.path(), ["rev-parse", "HEAD"]);
+    fs::write(repo.path().join("README.md"), "# Changed\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "change readme"]);
+    let second = run(repo.path(), ["rev-parse", "HEAD"]);
+
+    let summary = repo
+        .client()
+        .diff_summary(DiffSpec {
+            base: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(first.trim().to_string()),
+            },
+            compare: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(second.trim().to_string()),
+            },
+            mode: DiffMode::Exact,
+            rename_detection: true,
+        })
+        .unwrap();
+
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(summary.files[0].path, "README.md");
+    assert_eq!(summary.files[0].status, FileStatus::Modified);
+}
+
+#[test]
+fn exact_diff_uses_selected_commits_after_branch_tips_move() {
+    let repo = RepoFixture::new();
+    let base_selected = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("selected.txt"), "selected\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "selected feature"]);
+    let compare_selected = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(repo.path().join("later.txt"), "later\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "later feature"]);
+    run(repo.path(), ["checkout", "master"]);
+    fs::write(repo.path().join("master-later.txt"), "master later\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "later master"]);
+
+    let summary = repo
+        .client()
+        .diff_summary(DiffSpec {
+            base: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(base_selected.clone()),
+            },
+            compare: Endpoint {
+                branch: "feature".to_string(),
+                commit: Some(compare_selected.clone()),
+            },
+            mode: DiffMode::Exact,
+            rename_detection: true,
+        })
+        .unwrap();
+    let paths: Vec<&str> = summary
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+
+    assert_eq!(summary.resolved.base_sha, base_selected);
+    assert_eq!(summary.resolved.compare_sha, compare_selected);
+    assert_eq!(paths, vec!["selected.txt"]);
+}
+
+#[test]
+fn historical_diff_preview_and_tokens_ignore_worktree_content() {
+    let repo = RepoFixture::new();
+    let first = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(repo.path().join("README.md"), "selected token\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "selected readme"]);
+    let second = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(repo.path().join("README.md"), "dirty ".repeat(100)).unwrap();
+    let client = repo.client();
+
+    let summary = client
+        .diff_summary(DiffSpec {
+            base: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(first),
+            },
+            compare: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(second),
+            },
+            mode: DiffMode::Exact,
+            rename_detection: true,
+        })
+        .unwrap();
+    let file = summary
+        .files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap();
+    let preview = client
+        .file_preview(Some(&summary.resolved), Some(file), &file.id)
+        .unwrap();
+
+    assert_eq!(file.token_count, estimate_tokens("selected token"));
+    assert_eq!(preview.content, "selected token");
+    assert_eq!(preview.token_count, estimate_tokens("selected token"));
+}
+
+#[test]
+fn diff_handles_renames_and_unicode_paths() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::create_dir_all(repo.path().join("src")).unwrap();
+    fs::rename(
+        repo.path().join("README.md"),
+        repo.path().join("src/привет file.md"),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "-A"]);
+    run(repo.path(), ["commit", "-m", "rename"]);
+
+    let summary = repo
+        .client()
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(summary.files[0].path, "src/привет file.md");
+    assert_eq!(summary.files[0].old_path.as_deref(), Some("README.md"));
+    assert_eq!(summary.files[0].status, FileStatus::Renamed);
+}
+
+#[test]
+fn project_files_include_untracked_and_exclude_ignored() {
+    let repo = RepoFixture::new();
+    fs::write(repo.path().join(".gitignore"), "*.log\n").unwrap();
+    fs::write(repo.path().join("context.ts"), "export {}\n").unwrap();
+    fs::write(repo.path().join("debug.log"), "ignored\n").unwrap();
+
+    let files = repo.client().project_files(&BTreeSet::new()).unwrap();
+    let paths: Vec<String> = files.into_iter().map(|file| file.path).collect();
+
+    assert!(paths.contains(&"README.md".to_string()));
+    assert!(paths.contains(&"context.ts".to_string()));
+    assert!(!paths.contains(&"debug.log".to_string()));
+}
+
+#[test]
+fn ignore_settings_apply_separately_to_diff_and_project_files() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::create_dir_all(repo.path().join("src")).unwrap();
+    fs::write(repo.path().join("src/app.ts"), "export const value = 1;\n").unwrap();
+    fs::write(repo.path().join("package-lock.json"), "{}\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "feature"]);
+    fs::create_dir_all(repo.path().join("dist")).unwrap();
+    fs::write(repo.path().join("dist/generated.js"), "generated\n").unwrap();
+
+    let settings = ReviewSettings {
+        diff_ignore_patterns: vec!["package-lock.json".to_string()],
+        project_ignore_patterns: vec!["dist".to_string()],
+    };
+    let client = repo.client();
+    let summary = client
+        .diff_summary_with_settings(spec("master", "feature", DiffMode::MergeBase), &settings)
+        .unwrap();
+    let diff_paths: Vec<String> = summary.files.iter().map(|file| file.path.clone()).collect();
+
+    assert_eq!(diff_paths, vec!["src/app.ts".to_string()]);
+
+    let project_paths: Vec<String> = client
+        .project_files_with_settings(&BTreeSet::new(), &settings)
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+
+    assert!(project_paths.contains(&"src/app.ts".to_string()));
+    assert!(!project_paths.contains(&"dist/generated.js".to_string()));
+}
+
+#[test]
+fn changed_files_include_stats_and_token_estimates() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("README.md"), "# Changed\nextra\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "change readme"]);
+
+    let summary = repo
+        .client()
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let file = &summary.files[0];
+
+    assert_eq!(file.additions, Some(2));
+    assert_eq!(file.deletions, Some(1));
+    assert!(file.token_count > 0);
+    assert_eq!(file.token_label, format_tokens(file.token_count));
+}
+
+#[test]
+fn changed_file_token_estimate_uses_committed_blob_size() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("README.md"), "source-size\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "source size"]);
+    fs::write(repo.path().join("README.md"), "dirty ".repeat(200)).unwrap();
+
+    let summary = repo
+        .client()
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let file = &summary.files[0];
+
+    assert_eq!(
+        file.token_count,
+        estimate_tokens_by_bytes("source-size\n".len() as u64)
+    );
+}
+
+#[test]
+fn file_preview_reads_tracked_and_untracked_project_files() {
+    let repo = RepoFixture::new();
+    fs::write(
+        repo.path().join("context.ts"),
+        "export const context = true;\n",
+    )
+    .unwrap();
+    let client = repo.client();
+
+    let tracked = client
+        .file_preview(
+            None,
+            None,
+            &FileId {
+                repo_id: client.repo_id().to_string(),
+                path: "README.md".to_string(),
+            },
+        )
+        .unwrap();
+    let untracked = client
+        .file_preview(
+            None,
+            None,
+            &FileId {
+                repo_id: client.repo_id().to_string(),
+                path: "context.ts".to_string(),
+            },
+        )
+        .unwrap();
+
+    assert!(tracked.content.contains("# Test"));
+    assert!(untracked.content.contains("context = true"));
+    assert!(!tracked.is_too_large);
+    assert!(!untracked.is_too_large);
+}
+
+#[test]
+fn file_preview_returns_large_file_fallback() {
+    let repo = RepoFixture::new();
+    fs::write(
+        repo.path().join("large.txt"),
+        "x".repeat(MAX_DIFF_CONTENT_BYTES + 1),
+    )
+    .unwrap();
+    let client = repo.client();
+
+    let preview = client
+        .file_preview(
+            None,
+            None,
+            &FileId {
+                repo_id: client.repo_id().to_string(),
+                path: "large.txt".to_string(),
+            },
+        )
+        .unwrap();
+
+    assert!(preview.is_too_large);
+    assert_eq!(preview.content, "");
+    assert_eq!(preview.token_count, 0);
+}
+
+#[test]
+fn historical_file_diff_skips_large_blob_content() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(
+        repo.path().join("large.txt"),
+        "x".repeat(MAX_DIFF_CONTENT_BYTES + 1),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "large file"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let file = summary
+        .files
+        .iter()
+        .find(|file| file.path == "large.txt")
+        .unwrap();
+
+    let diff = client.file_diff(&summary.resolved, file).unwrap();
+
+    assert!(diff.is_too_large);
+    assert!(diff.new_content.is_none());
+}
+
+#[test]
+fn project_files_for_rev_use_source_tree_not_worktree() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("source.txt"), "source\n").unwrap();
+    fs::write(repo.path().join("sized.txt"), "12345678").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "source tree"]);
+    let source_rev = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(repo.path().join("worktree-only.txt"), "dirty\n").unwrap();
+    fs::write(repo.path().join("sized.txt"), "x".repeat(400)).unwrap();
+    let client = repo.client();
+
+    let files = client
+        .project_files_for_rev_with_settings(
+            &BTreeSet::new(),
+            &source_rev,
+            &ReviewSettings::default(),
+        )
+        .unwrap();
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    let sized = files.iter().find(|file| file.path == "sized.txt").unwrap();
+
+    assert!(paths.contains(&"source.txt"));
+    assert!(!paths.contains(&"worktree-only.txt"));
+    assert_eq!(sized.token_count, estimate_tokens_by_bytes(8));
+}
+
+#[test]
+fn prompt_context_uses_source_revision_not_dirty_worktree() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("context.txt"), "source context\n").unwrap();
+    fs::write(repo.path().join("change.txt"), "source change\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "source context"]);
+    fs::write(repo.path().join("context.txt"), "dirty context\n").unwrap();
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let diff_files = summary.files.clone();
+
+    let prompt = client
+        .build_review_prompt(
+            &summary.resolved,
+            "Review.",
+            &diff_files,
+            &["context.txt".to_string()],
+        )
+        .unwrap();
+
+    assert!(prompt.contains("source context"));
+    assert!(!prompt.contains("dirty context"));
+}
+
+#[test]
+fn prompt_template_replaces_placeholders_and_requires_changed_files() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("change.txt"), "source change\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "source change"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let diff_files = summary.files.clone();
+
+    let prompt = client
+        .build_review_prompt_with_template(
+            &summary.resolved,
+            "Extra instruction.",
+            "I={{instructions}}\nF={{changed_files}}",
+            &diff_files,
+            &[],
+        )
+        .unwrap();
+    let invalid = client.build_review_prompt_with_template(
+        &summary.resolved,
+        "Extra instruction.",
+        "{{instructions}}",
+        &diff_files,
+        &[],
+    );
+
+    assert!(prompt.contains("Extra instruction."));
+    assert!(prompt.contains("change.txt"));
+    assert!(invalid.is_err());
+}
+
+#[test]
+fn prompt_instructions_keep_user_text_readable() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("change.txt"), "changed").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "change"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let prompt = client
+        .build_review_prompt_with_template(
+            &summary.resolved,
+            "Check DDL: CREATE TABLE <orders>;",
+            "{{instructions}}\n{{changed_files}}",
+            &summary.files,
+            &[],
+        )
+        .unwrap();
+
+    assert!(prompt.contains("CREATE TABLE <orders>;"));
+    assert!(!prompt.contains("CREATE TABLE &lt;orders&gt;;"));
+}
+
+#[test]
+fn prompt_build_respects_preview_limit_and_reports_truncation() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("big.txt"), "0123456789\n".repeat(200)).unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "big prompt"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let built = client
+        .build_review_prompt_with_template_and_options(
+            &summary.resolved,
+            "Review.",
+            "{{instructions}}\n{{changed_files}}",
+            &summary.files,
+            &[],
+            PromptBuildOptions {
+                preview_limit_bytes: Some(1200),
+                max_prompt_bytes: None,
+            },
+        )
+        .unwrap();
+
+    assert!(built.bytes <= 1200);
+    assert!(built.truncated);
+    assert!(!built.warnings.is_empty());
+}
+
+#[test]
+fn selection_op_accepts_frontend_camel_case_payload() {
+    let payload = serde_json::json!({
+        "type": "toggle",
+        "fileId": {
+            "repoId": "repo",
+            "path": "src/app.ts"
+        }
+    });
+    let op: SelectionOp = serde_json::from_value(payload).unwrap();
+
+    match op {
+        SelectionOp::Toggle { file_id } => {
+            assert_eq!(file_id.repo_id, "repo");
+            assert_eq!(file_id.path, "src/app.ts");
+        }
+        _ => panic!("expected toggle op"),
+    }
+}
+
+#[test]
+fn selection_reconcile_marks_stale_without_unchecking() {
+    let repo_id = "repo".to_string();
+    let keep = FileId {
+        repo_id: repo_id.clone(),
+        path: "keep.ts".to_string(),
+    };
+    let removed = FileId {
+        repo_id,
+        path: "removed.ts".to_string(),
+    };
+    let mut selection = SelectionState::default();
+    selection.apply(SelectionOp::SetMany {
+        file_ids: vec![keep.clone(), removed.clone()],
+        selected: true,
+    });
+
+    let snapshot = selection.reconcile(vec![keep.clone()]);
+
+    assert!(snapshot.selected.contains(&keep));
+    assert!(snapshot.selected.contains(&removed));
+    assert!(snapshot.stale_selected.contains(&removed));
+}
+
+#[test]
+fn selection_replace_selected_clears_old_and_stale_entries() {
+    let repo_id = "repo".to_string();
+    let old = FileId {
+        repo_id: repo_id.clone(),
+        path: "old.ts".to_string(),
+    };
+    let new = FileId {
+        repo_id,
+        path: "new.ts".to_string(),
+    };
+    let mut selection = SelectionState::default();
+    selection.apply(SelectionOp::Set {
+        file_id: old.clone(),
+        selected: true,
+    });
+    selection.reconcile(Vec::<FileId>::new());
+
+    let snapshot = selection.replace_selected(vec![new.clone()]);
+
+    assert_eq!(snapshot.selected, vec![new]);
+    assert!(snapshot.stale_selected.is_empty());
+    assert!(!snapshot.selected.contains(&old));
+}
+
+fn spec(base: &str, compare: &str, mode: DiffMode) -> DiffSpec {
+    DiffSpec {
+        base: Endpoint {
+            branch: base.to_string(),
+            commit: None,
+        },
+        compare: Endpoint {
+            branch: compare.to_string(),
+            commit: None,
+        },
+        mode,
+        rename_detection: true,
+    }
+}
+
+fn run<I, S>(cwd: &Path, args: I) -> String
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).to_string()
+}

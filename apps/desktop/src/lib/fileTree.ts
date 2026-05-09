@@ -21,8 +21,11 @@ export type FolderRow = {
   name: string;
   depth: number;
   fileCount: number;
+  selectedFileCount: number;
   tokenCount: number;
   tokenLabel: string;
+  selectedTokenCount: number;
+  selectedTokenLabel: string;
   fileIds: FileId[];
   selection: FolderSelectionState;
   expanded: boolean;
@@ -45,7 +48,9 @@ type FolderNode = {
   folders: Map<string, FolderNode>;
   files: TreeFile[];
   fileIds: FileId[];
+  selectedFileCount: number;
   tokenCount: number;
+  selectedTokenCount: number;
 };
 
 export function diffToTreeFile(file: FileChange): TreeFile {
@@ -86,7 +91,7 @@ export function buildTreeRows(
   const root = makeFolder("", "", -1);
 
   for (const file of visibleFiles) {
-    addFile(root, file);
+    addFile(root, file, selected);
   }
 
   const rows: TreeRow[] = [];
@@ -138,8 +143,9 @@ export function formatTokens(count: number) {
   return count.toLocaleString();
 }
 
-function addFile(root: FolderNode, file: TreeFile) {
+function addFile(root: FolderNode, file: TreeFile, selected: Set<string>) {
   const parts = file.path.split("/");
+  const isSelected = selected.has(fileKey(file.id));
   let current = root;
   for (let index = 0; index < parts.length - 1; index += 1) {
     const name = parts[index];
@@ -151,6 +157,10 @@ function addFile(root: FolderNode, file: TreeFile) {
     }
     folder.fileIds.push(file.id);
     folder.tokenCount += file.tokenCount;
+    if (isSelected) {
+      folder.selectedFileCount += 1;
+      folder.selectedTokenCount += file.tokenCount;
+    }
     current = folder;
   }
   current.files.push(file);
@@ -178,8 +188,11 @@ function appendRows(
       name: child.name,
       depth: child.depth,
       fileCount: child.fileIds.length,
+      selectedFileCount: child.selectedFileCount,
       tokenCount: child.tokenCount,
       tokenLabel: formatTokens(child.tokenCount),
+      selectedTokenCount: child.selectedTokenCount,
+      selectedTokenLabel: formatTokens(child.selectedTokenCount),
       fileIds: child.fileIds,
       selection: selectionState(child.fileIds, selected),
       expanded,
@@ -219,6 +232,8 @@ function makeFolder(path: string, name: string, depth: number): FolderNode {
     folders: new Map(),
     files: [],
     fileIds: [],
+    selectedFileCount: 0,
     tokenCount: 0,
+    selectedTokenCount: 0,
   };
 }

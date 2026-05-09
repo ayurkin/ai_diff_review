@@ -14,8 +14,8 @@ export type DesktopSettings = {
   diffIgnorePatterns: PatternEntry[];
   projectIgnorePatterns: PatternEntry[];
   lastInstruction: string;
-  selectedTemplateId?: string;
-  promptTemplates: PromptTemplate[];
+  selectedSnippetId?: string;
+  promptSnippets: PromptSnippet[];
   sidebarWidthPx?: number;
 };
 
@@ -30,13 +30,19 @@ export type RepoWorkspaceState = {
   activeList?: "diff" | "project" | "selected";
   fileViewModeByPath?: Record<string, "diff" | "result" | "content">;
   selectedPathsByDiffKey?: Record<string, string[]>;
+  promptDraftByDiffKey?: Record<string, string>;
 };
 
-export type PromptTemplate = {
+export type PromptSnippet = {
   id: string;
   name: string;
   body: string;
   isBuiltIn?: boolean;
+};
+
+type LegacyDesktopSettings = Partial<DesktopSettings> & {
+  selectedTemplateId?: string;
+  promptTemplates?: PromptSnippet[];
 };
 
 const STORE_PATH = "ai-review-settings.json";
@@ -44,7 +50,26 @@ const STORE_KEY = "settings";
 const LOCAL_STORAGE_KEY = "ai-review:desktop-settings";
 export const MAX_INSTRUCTION_CHARS = 20_000;
 export const PROMPT_PREVIEW_CHARS = 100_000;
-export const DEFAULT_TEMPLATE_ID = "code-review";
+export const DEFAULT_SNIPPET_ID = "code-review";
+export const CONTEXT_TEMPLATE_BODY = [
+  "{{instructions}}",
+  "",
+  "---",
+  "",
+  "Generated review context:",
+  "",
+  "{{comparison}}",
+  "",
+  "<directory_structure>",
+  "{{directory_structure}}",
+  "</directory_structure>",
+  "",
+  "{{supplementary_files}}",
+  "",
+  "<changed_files>",
+  "{{changed_files}}",
+  "</changed_files>",
+].join("\n");
 
 const DEFAULT_DIFF_IGNORE = [
   "package-lock.json",
@@ -73,8 +98,8 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   diffIgnorePatterns: DEFAULT_DIFF_IGNORE.map(toPatternEntry),
   projectIgnorePatterns: DEFAULT_PROJECT_IGNORE.map(toPatternEntry),
   lastInstruction: "Review changes.",
-  selectedTemplateId: DEFAULT_TEMPLATE_ID,
-  promptTemplates: builtInPromptTemplates(),
+  selectedSnippetId: DEFAULT_SNIPPET_ID,
+  promptSnippets: builtInPromptSnippets(),
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -121,13 +146,20 @@ export function makePattern(pattern: string): PatternEntry {
   return toPatternEntry(pattern.trim());
 }
 
-export function normalizeSettings(input?: Partial<DesktopSettings> | null): DesktopSettings {
-  const promptTemplates = normalizePromptTemplates(input?.promptTemplates);
-  const selectedTemplateId =
-    typeof input?.selectedTemplateId === "string" &&
-    promptTemplates.some((template) => template.id === input.selectedTemplateId)
-      ? input.selectedTemplateId
-      : DEFAULT_TEMPLATE_ID;
+export function normalizeSettings(input?: LegacyDesktopSettings | null): DesktopSettings {
+  const legacy = input;
+  const promptSnippets = normalizePromptSnippets(
+    input?.promptSnippets ?? legacy?.promptTemplates,
+  );
+  const requestedSnippetId =
+    typeof input?.selectedSnippetId === "string"
+      ? input.selectedSnippetId
+      : legacy?.selectedTemplateId;
+  const selectedSnippetId =
+    typeof requestedSnippetId === "string" &&
+    promptSnippets.some((snippet) => snippet.id === requestedSnippetId)
+      ? requestedSnippetId
+      : DEFAULT_SNIPPET_ID;
   return {
     lastRepo: typeof input?.lastRepo === "string" ? input.lastRepo : undefined,
     recentRepos: Array.isArray(input?.recentRepos)
@@ -143,8 +175,8 @@ export function normalizeSettings(input?: Partial<DesktopSettings> | null): Desk
       DEFAULT_SETTINGS.projectIgnorePatterns,
     ),
     lastInstruction: normalizeInstruction(input?.lastInstruction),
-    selectedTemplateId,
-    promptTemplates,
+    selectedSnippetId,
+    promptSnippets,
     ...(typeof input?.sidebarWidthPx === "number" && Number.isFinite(input.sidebarWidthPx)
       ? { sidebarWidthPx: Math.round(input.sidebarWidthPx) }
       : {}),
@@ -166,28 +198,16 @@ export function normalizeInstruction(value: unknown): string {
   return value.trimEnd().slice(0, MAX_INSTRUCTION_CHARS);
 }
 
-export function builtInPromptTemplates(): PromptTemplate[] {
+export function builtInPromptSnippets(): PromptSnippet[] {
   return [
     {
-      id: DEFAULT_TEMPLATE_ID,
+      id: DEFAULT_SNIPPET_ID,
       name: "Code Review",
       isBuiltIn: true,
       body: [
-        "<instructions>",
-        "{{instructions}}",
-        "</instructions>",
+        "Review these changes.",
         "",
-        "<context>",
-        "{{comparison}}",
-        "    <directory_structure>",
-        "{{directory_structure}}",
-        "    </directory_structure>",
-        "    {{supplementary_files}}",
-        "</context>",
-        "",
-        "<files>",
-        "{{changed_files}}",
-        "</files>",
+        "Focus on correctness, maintainability, hidden regressions, and missing tests.",
       ].join("\n"),
     },
     {
@@ -196,17 +216,7 @@ export function builtInPromptTemplates(): PromptTemplate[] {
       isBuiltIn: true,
       body: [
         "Focus on correctness regressions, edge cases, and missing tests.",
-        "{{instructions}}",
-        "",
-        "{{comparison}}",
-        "",
-        "<changed_files>",
-        "{{changed_files}}",
-        "</changed_files>",
-        "",
-        "<context_files>",
-        "{{supplementary_files}}",
-        "</context_files>",
+        "Call out only risks that are directly supported by the diff or selected context.",
       ].join("\n"),
     },
     {
@@ -215,12 +225,7 @@ export function builtInPromptTemplates(): PromptTemplate[] {
       isBuiltIn: true,
       body: [
         "Review these changes for realistic security issues. Ignore speculative findings.",
-        "{{instructions}}",
-        "",
-        "{{comparison}}",
-        "{{directory_structure}}",
-        "{{supplementary_files}}",
-        "{{changed_files}}",
+        "Prioritize exploitable paths, missing authorization, unsafe input handling, and secret exposure.",
       ].join("\n"),
     },
     {
@@ -229,11 +234,7 @@ export function builtInPromptTemplates(): PromptTemplate[] {
       isBuiltIn: true,
       body: [
         "Review these changes for performance regressions, unnecessary I/O, and avoidable rendering work.",
-        "{{instructions}}",
-        "",
-        "{{comparison}}",
-        "{{supplementary_files}}",
-        "{{changed_files}}",
+        "Pay attention to large files, repeated Git operations, unnecessary React renders, and blocking UI flows.",
       ].join("\n"),
     },
     {
@@ -242,9 +243,7 @@ export function builtInPromptTemplates(): PromptTemplate[] {
       isBuiltIn: true,
       body: [
         "Summarize the changed files and point out only high-confidence risks.",
-        "{{instructions}}",
-        "",
-        "{{changed_files}}",
+        "Keep the answer brief and skip low-confidence suggestions.",
       ].join("\n"),
     },
   ];
@@ -307,26 +306,24 @@ function normalizeWorkspaces(input: unknown): Record<string, RepoWorkspaceState>
         "content",
       ]),
       selectedPathsByDiffKey: normalizeStringArrayRecord(candidate.selectedPathsByDiffKey),
+      promptDraftByDiffKey: normalizeStringRecordValues(candidate.promptDraftByDiffKey),
     };
   }
   return output;
 }
 
-function normalizePromptTemplates(input: unknown): PromptTemplate[] {
-  const builtIns = builtInPromptTemplates();
+function normalizePromptSnippets(input: unknown): PromptSnippet[] {
+  const builtIns = builtInPromptSnippets();
   if (!Array.isArray(input)) {
     return builtIns;
   }
   const custom = input
-    .filter((template): template is Partial<PromptTemplate> => Boolean(template))
-    .filter((template) => !template.isBuiltIn)
-    .map((template) => ({
-      id: template.id || stablePatternId(`${template.name ?? "template"}:${template.body ?? ""}`),
-      name: template.name || "Untitled",
-      body:
-        typeof template.body === "string" && template.body.includes("{{changed_files}}")
-          ? template.body
-          : "{{instructions}}\n\n{{changed_files}}",
+    .filter((snippet): snippet is Partial<PromptSnippet> => Boolean(snippet))
+    .filter((snippet) => !snippet.isBuiltIn)
+    .map((snippet) => ({
+      id: snippet.id || stablePatternId(`${snippet.name ?? "snippet"}:${snippet.body ?? ""}`),
+      name: snippet.name || "Untitled",
+      body: typeof snippet.body === "string" && snippet.body.trim() ? snippet.body : "Review changes.",
       isBuiltIn: false,
     }));
   return [...builtIns, ...custom];
@@ -360,6 +357,19 @@ function normalizeStringArrayRecord(value: unknown): Record<string, string[]> | 
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (Array.isArray(entry)) {
       output[key] = entry.filter((item): item is string => typeof item === "string");
+    }
+  }
+  return Object.keys(output).length ? output : undefined;
+}
+
+function normalizeStringRecordValues(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const output: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof entry === "string") {
+      output[key] = normalizeInstruction(entry);
     }
   }
   return Object.keys(output).length ? output : undefined;

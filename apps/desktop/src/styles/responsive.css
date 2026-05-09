@@ -1,0 +1,35 @@
+@media (max-width: 1100px) {
+  .app-shell {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .repo-actions {
+    flex-wrap: wrap;
+  }
+
+  .compare-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .compare-actions {
+    justify-content: flex-end;
+    padding-left: 0;
+  }
+
+  .prompt-bar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .prompt-bar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 900px) {
+  .workspace {
+    --sidebar-width: 44vw;
+  }
+}

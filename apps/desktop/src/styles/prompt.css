@@ -1,0 +1,104 @@
+.prompt-section {
+  display: grid;
+  gap: 8px;
+}
+
+.prompt-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.prompt-section h3 {
+  margin: 0;
+  color: #d7dae0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.prompt-section-head span {
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.prompt-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.template-select-trigger {
+  width: 100%;
+}
+
+.prompt-editor-section,
+.snippet-manager,
+.snippet-editor {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #1f232b;
+  padding: 10px;
+}
+
+.prompt-editor-toolbar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.prompt-editor-meta {
+  min-width: 0;
+  margin-left: auto;
+  color: #8f97a6;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snippet-menu {
+  width: 260px;
+}
+
+.snippet-body-textarea,
+.prompt-editor-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.snippet-body-textarea {
+  min-height: 180px;
+}
+
+.prompt-editor-textarea {
+  min-height: min(420px, calc(100vh - 300px));
+  resize: none;
+}
+
+.snippet-save-button {
+  justify-self: end;
+}
+
+.prompt-preview-box {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #1f232b;
+  padding: 10px;
+  color: #abb2bf;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.inspector-skeleton {
+  width: min(520px, 64vw);
+  height: 120px;
+}

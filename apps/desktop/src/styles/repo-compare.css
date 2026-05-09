@@ -1,0 +1,262 @@
+.repo-bar,
+.compare-bar {
+  border-bottom: 1px solid var(--border);
+  background: #21252b;
+}
+
+.repo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.repo-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.repo-chip {
+  min-width: 0;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #1f232b;
+  color: #9ba3b2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-chip {
+  flex: 1;
+  padding: 0 10px;
+}
+
+.compare-bar {
+  position: relative;
+  min-height: 48px;
+  padding: 6px 12px;
+}
+
+.compare-bar-v2 {
+  display: grid;
+  gap: 6px;
+}
+
+.compare-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) max-content;
+  align-items: center;
+  gap: 10px;
+}
+
+.endpoint-field {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) minmax(0, 0.9fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.endpoint-label {
+  color: #8f97a6;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.compare-actions {
+  min-width: max-content;
+  display: flex;
+  justify-self: end;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.branch-trigger,
+.commit-trigger {
+  width: 100%;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+.trigger-main,
+.branch-trigger [data-slot="select-value"],
+.commit-trigger [data-slot="select-value"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"] {
+  z-index: 1000 !important;
+  border: 1px solid var(--border) !important;
+  background: #21252b !important;
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.46),
+    0 0 0 1px rgba(171, 178, 191, 0.04) !important;
+  backdrop-filter: none !important;
+}
+
+.recent-menu {
+  width: min(360px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.recent-menu-item {
+  min-width: 0;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-items: start;
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
+}
+
+.recent-name,
+.recent-path {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-name {
+  color: #d7dae0;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.recent-path {
+  color: #8f97a6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.branch-select-content,
+.commit-select-content {
+  width: min(680px, calc(100vw - 24px));
+  max-height: 360px;
+  overflow: auto;
+}
+
+.branch-select-item,
+.commit-select-item {
+  min-width: 0;
+}
+
+.branch-item,
+.commit-item {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  width: 100%;
+}
+
+.branch-main,
+.commit-main,
+.commit-subject,
+.branch-meta,
+.commit-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px -4px 4px;
+  border-bottom: 1px solid var(--border);
+  background: #21252b;
+  padding: 6px;
+}
+
+.dropdown-search input {
+  height: 28px;
+  border: 0;
+  background: transparent;
+}
+
+.dropdown-empty {
+  padding: 8px 10px;
+  color: #8f97a6;
+  font-size: 12px;
+}
+
+.selected-marker {
+  margin-left: 8px;
+  color: #61afef;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.load-more-commits {
+  justify-content: center;
+  color: #61afef;
+}
+
+.branch-main,
+.commit-main {
+  color: #d7dae0;
+}
+
+.commit-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.branch-meta,
+.commit-meta {
+  display: block;
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.commit-sha {
+  flex: 0 0 auto;
+  color: #8f97a6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.options-menu {
+  width: 360px;
+}
+
+.option-item {
+  display: grid;
+  gap: 2px;
+}
+
+.option-item span:last-child,
+.resolved-revisions {
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.resolved-revisions {
+  display: grid;
+  gap: 3px;
+  padding: 4px 8px 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

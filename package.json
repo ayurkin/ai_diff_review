@@ -10,9 +10,14 @@
   "scripts": {
     "compile": "tsc -p tsconfig.json",
     "test": "mocha -r ts-node/register src/**/*.test.ts",
+    "lint": "npm run lint:desktop && npm run lint:rust",
+    "lint:desktop": "npm --workspace apps/desktop run lint",
+    "lint:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "check": "npm run compile && npm test && npm run lint && npm run desktop:frontend:build && cargo test --workspace",
     "desktop:dev": "npm --workspace apps/desktop run tauri dev",
     "desktop:build": "npm --workspace apps/desktop run tauri build",
     "desktop:frontend:build": "npm --workspace apps/desktop run build",
+    "smoke:desktop": "npm run desktop:build",
     "core:test": "cargo test"
   },
   "engines": {

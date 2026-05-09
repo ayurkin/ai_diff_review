@@ -12,7 +12,7 @@ The desktop app can:
 - show changed files, project context files, token estimates, and Monaco diff/result views;
 - keep project context reproducible against the selected Source revision;
 - manage changed-file and project-tree ignore patterns;
-- build, copy, preview, or save review prompts from built-in or custom templates.
+- write a prompt draft, insert reusable snippets, and copy or save the generated final prompt.
 
 ## Install And Build
 
@@ -34,6 +34,7 @@ The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets
 - `cargo test` - run Rust core, CLI, and Tauri backend tests.
 - `npm run desktop:frontend:build` - type-check and build the React/Vite desktop frontend.
 - `npm run desktop:build` - build the full Tauri desktop app bundle.
+- `npm run smoke:desktop` - smoke-test desktop packaging by running the full Tauri build.
 
 ## Desktop Workflow
 
@@ -42,9 +43,8 @@ The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets
 3. Use `Options` for comparison method, rename detection, and resolved revisions.
 4. Select changed files and optional project context files.
 5. Open files on demand in the inspector. Diff files support `Diff` and `Result`; project-only files open as read-only content.
-6. Pick a prompt template in the bottom command bar.
-7. Use `Prompt settings` for additional instructions or custom template editing.
-8. Use `Copy Prompt` for normal prompts or `Save Prompt` for larger prompts.
+6. Open `Prompt` to write the review instruction and optionally insert snippets.
+7. Use `Copy Prompt` for normal prompts or `Save Prompt` for larger prompts.
 
 ## VS Code Extension
 

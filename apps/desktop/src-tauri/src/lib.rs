@@ -430,14 +430,6 @@ async fn save_review_context_to_file(
     })
 }
 
-#[tauri::command]
-async fn save_prompt_to_file(path: String, prompt: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || std::fs::write(PathBuf::from(path), prompt))
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(to_message)
-}
-
 fn git_for_session(state: &tauri::State<'_, AppState>, repo_id: &str) -> Result<GitClient, String> {
     let sessions = state.sessions.lock().map_err(lock_message)?;
     Ok(sessions
@@ -487,8 +479,7 @@ pub fn run() {
             update_selection,
             selection_snapshot,
             build_review_context,
-            save_review_context_to_file,
-            save_prompt_to_file
+            save_review_context_to_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

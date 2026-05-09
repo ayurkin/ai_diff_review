@@ -9,7 +9,14 @@ import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import TsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import App from "./App";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import "./styles.css";
+import "./styles/base.css";
+import "./styles/repo-compare.css";
+import "./styles/file-tree.css";
+import "./styles/inspector.css";
+import "./styles/prompt-bar.css";
+import "./styles/settings.css";
+import "./styles/prompt.css";
+import "./styles/responsive.css";
 
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {

@@ -18,6 +18,12 @@ node_modules/
 *.vsix
 *.dmg
 *.app
+*.zip
+output/
+EXPERT_REPORT_*.md
+ai_diff_review-*-context-*.zip
+ai-review-p4-*.png
+.playwright-mcp/
 
 # OS files
 .DS_Store

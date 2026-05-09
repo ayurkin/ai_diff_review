@@ -1,0 +1,57 @@
+.prompt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: #21252b;
+}
+
+.prompt-bar-summary,
+.prompt-bar-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prompt-bar-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.prompt-bar-summary {
+  color: #8f97a6;
+  font-size: 12px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.app-toast {
+  position: fixed;
+  right: 14px;
+  bottom: 58px;
+  z-index: 1200;
+  max-width: min(560px, calc(100vw - 28px));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #1f232b;
+  color: #d7dae0;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
+  padding: 9px 12px;
+  font-size: 12px;
+}
+
+.toast-error {
+  border-color: rgba(224, 108, 117, 0.45);
+  color: #e06c75;
+}

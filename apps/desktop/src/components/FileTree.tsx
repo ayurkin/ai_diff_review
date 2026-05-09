@@ -4,7 +4,6 @@ import {
   ChevronRight,
   FileText,
   Folder,
-  GitPullRequestArrow,
   RotateCcw,
 } from "lucide-react";
 import { useRef } from "react";
@@ -17,6 +16,7 @@ type FileTreeProps = {
   rows: TreeRow[];
   selected: Set<string>;
   activePath?: string;
+  showPathContext?: boolean;
   onToggleFile: (id: FileId) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
   onToggleExpanded: (path: string) => void;
@@ -27,6 +27,7 @@ export function FileTree({
   rows,
   selected,
   activePath,
+  showPathContext = false,
   onToggleFile,
   onToggleFolder,
   onToggleExpanded,
@@ -36,8 +37,8 @@ export function FileTree({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 30,
-    overscan: 14,
+    estimateSize: () => 26,
+    overscan: 18,
   });
 
   if (rows.length === 0) {
@@ -63,9 +64,17 @@ export function FileTree({
                 key={row.key}
                 style={{
                   transform: `translateY(${virtualRow.start}px)`,
-                  paddingLeft: row.depth * 14 + 8,
+                  paddingLeft: row.depth * 12 + 6,
                 }}
               >
+                <button
+                  type="button"
+                  className="tree-disclosure"
+                  aria-label={row.expanded ? `Collapse ${row.path}` : `Expand ${row.path}`}
+                  onClick={() => onToggleExpanded(row.path)}
+                >
+                  {row.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </button>
                 <Checkbox
                   checked={checked}
                   aria-label={`Select ${row.path}`}
@@ -78,12 +87,12 @@ export function FileTree({
                   className="tree-open-target folder-target"
                   onClick={() => onToggleExpanded(row.path)}
                 >
-                  {row.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <Folder size={15} />
                   <span className="tree-name">{row.name}</span>
                 </button>
-                <span className="tree-count">{row.fileCount}</span>
-                <span className="tree-token">{row.tokenLabel}</span>
+                <span className="tree-folder-metrics" title={folderMetricTitle(row)}>
+                  {folderMetric(row)}
+                </span>
               </div>
             );
           }
@@ -99,10 +108,10 @@ export function FileTree({
               key={row.key}
               style={{
                 transform: `translateY(${virtualRow.start}px)`,
-                paddingLeft: row.depth * 14 + 8,
+                paddingLeft: row.depth * 12 + 6,
               }}
             >
-              <span className="tree-gutter" />
+              <span className="tree-disclosure-spacer" />
               <Checkbox
                 checked={checked}
                 aria-label={`Select ${row.file.path}`}
@@ -111,17 +120,26 @@ export function FileTree({
               <button
                 type="button"
                 className="tree-open-target file-target"
+                title={row.file.path}
                 onClick={() => onOpen(row.file)}
               >
-                <span className={`status-dot ${status.className}`} />
-                <span className="status-text">{status.label}</span>
                 <span className="tree-file-main">
-                  <span className="tree-name">{row.file.path}</span>
-                  {row.file.oldPath ? <span className="tree-subpath">{row.file.oldPath}</span> : null}
+                  <span className="tree-name">{basename(row.file.path)}</span>
+                  {row.file.oldPath || showPathContext ? (
+                    <span className="tree-subpath">
+                      {row.file.oldPath
+                        ? `${basename(row.file.oldPath)} -> ${dirname(row.file.path)}`
+                        : dirname(row.file.path)}
+                    </span>
+                  ) : null}
                 </span>
+                {status.letter ? (
+                  <span className={`status-letter ${status.className}`} title={status.label}>
+                    {status.letter}
+                  </span>
+                ) : null}
                 <span className="tree-token">{row.file.tokenLabel}</span>
                 <span className="tree-icons">
-                  {row.file.isDiffFile ? <GitPullRequestArrow size={13} /> : null}
                   {row.stale ? <RotateCcw size={13} /> : null}
                 </span>
               </button>
@@ -133,6 +151,20 @@ export function FileTree({
   );
 }
 
+function folderMetric(row: Extract<TreeRow, { kind: "folder" }>) {
+  if (row.selectedTokenCount > 0) {
+    return `${row.tokenLabel} · ${row.selectedTokenLabel} selected`;
+  }
+  return row.tokenLabel;
+}
+
+function folderMetricTitle(row: Extract<TreeRow, { kind: "folder" }>) {
+  if (row.selectedFileCount > 0) {
+    return `${row.fileCount} files, ${row.selectedFileCount} selected`;
+  }
+  return `${row.fileCount} files`;
+}
+
 function statusMeta(
   status: FileStatus | undefined,
   label: string | undefined,
@@ -140,29 +172,39 @@ function statusMeta(
   stale: boolean | undefined,
 ) {
   if (stale) {
-    return { label: "Stale", className: "status-stale" };
+    return { letter: "S", label: "Stale", className: "status-stale" };
   }
   if (!isDiffFile) {
-    return { label: "Context", className: "status-context" };
+    return { letter: "", label: "Context", className: "status-context" };
   }
 
   const key = status ?? statusFromLabel(label);
   switch (key) {
     case "added":
-      return { label: "Added", className: "status-added" };
+      return { letter: "A", label: "Added", className: "status-added" };
     case "modified":
-      return { label: "Modified", className: "status-modified" };
+      return { letter: "M", label: "Modified", className: "status-modified" };
     case "deleted":
-      return { label: "Deleted", className: "status-deleted" };
+      return { letter: "D", label: "Deleted", className: "status-deleted" };
     case "renamed":
-      return { label: "Renamed", className: "status-renamed" };
+      return { letter: "R", label: "Renamed", className: "status-renamed" };
     case "copied":
-      return { label: "Copied", className: "status-copied" };
+      return { letter: "C", label: "Copied", className: "status-copied" };
     case "unmerged":
-      return { label: "Unmerged", className: "status-unmerged" };
+      return { letter: "U", label: "Unmerged", className: "status-unmerged" };
     default:
-      return { label: "Changed", className: "status-unknown" };
+      return { letter: "?", label: "Changed", className: "status-unknown" };
   }
+}
+
+function basename(path: string) {
+  return path.split("/").pop() || path;
+}
+
+function dirname(path: string) {
+  const parts = path.split("/");
+  parts.pop();
+  return parts.join("/");
 }
 
 function statusFromLabel(label: string | undefined): FileStatus | undefined {

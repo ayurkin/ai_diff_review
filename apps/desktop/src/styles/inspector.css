@@ -1,0 +1,137 @@
+.empty-list,
+.empty-detail,
+.diff-fallback {
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  color: #8f97a6;
+  text-align: center;
+}
+
+.detail-pane {
+  min-width: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  display: block;
+  overflow: hidden;
+  background: #282c34;
+}
+
+.detail-pane .editor-shell {
+  width: 100%;
+}
+
+.editor-shell {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: #282c34;
+}
+
+.editor-header {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.editor-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.editor-title.no-checkbox {
+  padding-left: 2px;
+}
+
+.editor-title h1,
+.prompt-head h2 {
+  margin: 0;
+  color: #d7dae0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.editor-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-title p,
+.prompt-head p {
+  margin: 2px 0 0;
+  color: #8f97a6;
+  font-size: 12px;
+}
+
+.editor-meta {
+  min-width: 0;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.file-state,
+.token-chip {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 8px;
+  color: #c3cad5;
+  background: #1f232b;
+  font-size: 12px;
+}
+
+.file-state.status-a {
+  color: #98c379;
+  border-color: rgba(152, 195, 121, 0.4);
+  background: rgba(152, 195, 121, 0.11);
+}
+
+.file-state.status-m,
+.file-state.status-r,
+.file-state.status-c {
+  color: #61afef;
+  border-color: rgba(97, 175, 239, 0.4);
+  background: rgba(97, 175, 239, 0.11);
+}
+
+.file-state.status-d {
+  color: #e06c75;
+  border-color: rgba(224, 108, 117, 0.42);
+  background: rgba(224, 108, 117, 0.12);
+}
+
+.stat-add {
+  color: var(--diff-add-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.stat-del {
+  color: var(--diff-del-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.monaco-host {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}

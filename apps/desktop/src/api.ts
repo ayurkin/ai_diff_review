@@ -229,10 +229,6 @@ export function saveReviewContextToFile(
   });
 }
 
-export function savePromptToFile(path: string, prompt: string) {
-  return invoke<void>("save_prompt_to_file", { path, prompt });
-}
-
 export function fileKey(id: FileId) {
   return `${id.repoId}\u0000${id.path}`;
 }

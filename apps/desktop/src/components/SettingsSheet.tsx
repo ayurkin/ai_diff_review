@@ -1,5 +1,5 @@
 import { Plus, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -30,11 +30,13 @@ export function SettingsSheet({
   onSave,
 }: SettingsSheetProps) {
   const [draft, setDraft] = useState(settings);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setDraft(settings);
     }
+    wasOpenRef.current = open;
   }, [open, settings]);
 
   return (

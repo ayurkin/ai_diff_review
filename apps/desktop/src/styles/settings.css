@@ -1,0 +1,119 @@
+.settings-sheet {
+  width: min(520px, 96vw);
+  max-width: min(520px, 96vw);
+  gap: 0;
+  border-left: 1px solid var(--border);
+  background: #21252b;
+}
+
+.prompt-composer-sheet {
+  width: min(960px, calc(100vw - 64px));
+  max-width: min(960px, calc(100vw - 64px));
+  gap: 0;
+  border-left: 1px solid var(--border);
+  background: #21252b;
+}
+
+.settings-sheet [data-slot="sheet-header"],
+.prompt-composer-sheet [data-slot="sheet-header"] {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: #21252b;
+}
+
+.settings-sheet [data-slot="sheet-footer"],
+.prompt-composer-sheet [data-slot="sheet-footer"] {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  background: #21252b;
+}
+
+.settings-scroll,
+.prompt-composer-scroll {
+  min-height: 0;
+  flex: 1;
+}
+
+.settings-content,
+.prompt-composer-content {
+  display: grid;
+  gap: 18px;
+  padding: 14px 16px 18px;
+}
+
+.primary-action {
+  border: 1px solid rgba(97, 175, 239, 0.7);
+  background: #61afef;
+  color: #11151b;
+}
+
+.primary-action:hover {
+  background: #7cc0f4;
+}
+
+.pattern-section {
+  display: grid;
+  gap: 8px;
+}
+
+.pattern-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pattern-section h3 {
+  margin: 0;
+  color: #d7dae0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pattern-section p {
+  margin: 2px 0 0;
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.pattern-section-head span {
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.pattern-list {
+  display: grid;
+  gap: 4px;
+}
+
+.pattern-row,
+.add-pattern {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+
+.add-pattern {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: 4px;
+}
+
+.pattern-input {
+  height: 28px;
+  border-color: transparent;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.pattern-row:hover .pattern-input,
+.pattern-input:focus-visible {
+  border-color: var(--border);
+  background: #242832;
+}
