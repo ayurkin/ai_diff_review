@@ -14,7 +14,15 @@ import {
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 import type { DesktopSettings, PatternEntry } from "@/lib/settings";
-import { makePattern, normalizeSettings, resetIgnoreDefaults } from "@/lib/settings";
+import {
+  makePattern,
+  MAX_EDITOR_FONT_SIZE,
+  MAX_UI_FONT_SIZE,
+  MIN_EDITOR_FONT_SIZE,
+  MIN_UI_FONT_SIZE,
+  normalizeSettings,
+  resetIgnoreDefaults,
+} from "@/lib/settings";
 
 type SettingsSheetProps = {
   open: boolean;
@@ -51,6 +59,66 @@ export function SettingsSheet({
 
         <ScrollArea className="settings-scroll">
           <div className="settings-content">
+            <section className="settings-group">
+              <div className="pattern-section-head">
+                <div>
+                  <h3>Editor appearance</h3>
+                  <p>Applied immediately and saved with desktop settings.</p>
+                </div>
+              </div>
+              <div className="settings-grid">
+                <label className="settings-field">
+                  <span>UI font size</span>
+                  <Input
+                    type="number"
+                    min={MIN_UI_FONT_SIZE}
+                    max={MAX_UI_FONT_SIZE}
+                    value={draft.uiFontSize}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        uiFontSize: numericSetting(
+                          event.target.value,
+                          draft.uiFontSize,
+                          MIN_UI_FONT_SIZE,
+                          MAX_UI_FONT_SIZE,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+                <label className="settings-field">
+                  <span>Editor font size</span>
+                  <Input
+                    type="number"
+                    min={MIN_EDITOR_FONT_SIZE}
+                    max={MAX_EDITOR_FONT_SIZE}
+                    value={draft.editorFontSize}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        editorFontSize: numericSetting(
+                          event.target.value,
+                          draft.editorFontSize,
+                          MIN_EDITOR_FONT_SIZE,
+                          MAX_EDITOR_FONT_SIZE,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <label className="settings-check-row">
+                <Checkbox
+                  checked={draft.mouseWheelEditorZoom}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, mouseWheelEditorZoom: checked === true })
+                  }
+                />
+                <span>Zoom editor with Ctrl/Cmd + mouse wheel</span>
+              </label>
+            </section>
+            <Separator />
             <PatternSection
               title="Changed files ignore"
               description="Patterns excluded from the changed files tree."
@@ -93,6 +161,14 @@ export function SettingsSheet({
       </SheetContent>
     </Sheet>
   );
+}
+
+function numericSetting(value: string, fallback: number, min: number, max: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.min(Math.max(Math.round(parsed), min), max);
 }
 
 type PatternSectionProps = {

@@ -11,6 +11,10 @@ type InspectorPaneProps = {
   viewMode: InspectorViewMode;
   selected: boolean;
   isLoading: boolean;
+  editorFontSize: number;
+  mouseWheelEditorZoom: boolean;
+  getInitialLine: (path: string) => number | undefined;
+  onEditorLineChange: (path: string, line: number) => void;
   onToggleSelected: (id: FileId) => void;
   onViewModeChange: (nextMode: InspectorViewMode) => void;
 };
@@ -21,6 +25,10 @@ export function InspectorPane({
   viewMode,
   selected,
   isLoading,
+  editorFontSize,
+  mouseWheelEditorZoom,
+  getInitialLine,
+  onEditorLineChange,
   onToggleSelected,
   onViewModeChange,
 }: InspectorPaneProps) {
@@ -34,6 +42,10 @@ export function InspectorPane({
             viewMode={viewMode}
             selected={selected}
             isLoading={isLoading}
+            editorFontSize={editorFontSize}
+            mouseWheelEditorZoom={mouseWheelEditorZoom}
+            getInitialLine={getInitialLine}
+            onEditorLineChange={onEditorLineChange}
             onToggleSelected={onToggleSelected}
             onViewModeChange={onViewModeChange}
           />

@@ -41,6 +41,7 @@
   --diff-del-fg: #e06c75;
   --diff-hunk-bg: rgba(97, 175, 239, 0.13);
   --warning: #e5c07b;
+  --ui-font-size: 13px;
 }
 
 * {
@@ -68,7 +69,7 @@ body {
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  font-size: 13px;
+  font-size: var(--ui-font-size);
 }
 
 button,
@@ -83,4 +84,5 @@ textarea {
   display: grid;
   grid-template-rows: 48px auto minmax(0, 1fr) 46px;
   background: var(--background);
+  font-size: var(--ui-font-size);
 }

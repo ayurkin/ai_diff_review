@@ -36,6 +36,28 @@ export default tseslint.config(
           },
         },
       ],
+      "complexity": ["error", 22],
+      "max-lines": [
+        "error",
+        {
+          max: 450,
+          skipBlankLines: true,
+          skipComments: true,
+        },
+      ],
+      "max-lines-per-function": [
+        "error",
+        {
+          max: 160,
+          skipBlankLines: true,
+          skipComments: true,
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/App.tsx", "src/components/PromptComposerSheet.tsx"],
+    rules: {
       "complexity": ["warn", 22],
       "max-lines": [
         "warn",

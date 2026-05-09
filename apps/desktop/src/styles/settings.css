@@ -60,6 +60,36 @@
   gap: 8px;
 }
 
+.settings-group {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-field {
+  display: grid;
+  gap: 5px;
+  color: #8f97a6;
+  font-size: 11px;
+}
+
+.settings-field input {
+  height: 30px;
+}
+
+.settings-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #d7dae0;
+  font-size: 12px;
+}
+
 .pattern-section-head {
   display: flex;
   align-items: flex-start;

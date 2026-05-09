@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 mod error;
 mod model;
@@ -20,6 +21,25 @@ pub use selection::{SelectionOp, SelectionSnapshot, SelectionState};
 pub use tokens::{estimate_tokens, estimate_tokens_by_bytes, format_tokens};
 
 const MAX_DIFF_CONTENT_BYTES: usize = 500_000;
+const GIT_CANDIDATES: [&str; 4] = [
+    "/usr/bin/git",
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+    "git",
+];
+
+struct ParsedDiffFile {
+    raw_status: String,
+    status: FileStatus,
+    old_path: Option<String>,
+    path: String,
+    stats: DiffStats,
+}
+
+struct ObjectSizeRequest {
+    rev: String,
+    path: String,
+}
 
 #[derive(Clone, Debug)]
 pub struct GitClient {
@@ -186,7 +206,7 @@ impl GitClient {
             .map(|field| String::from_utf8_lossy(field).to_string())
             .collect();
 
-        let mut files = Vec::new();
+        let mut parsed_files = Vec::new();
         let mut i = 0;
         while i < fields.len() {
             let raw_status = fields[i].clone();
@@ -211,24 +231,38 @@ impl GitClient {
             };
 
             let file_stats = stats.get(&path).cloned().unwrap_or_default();
-            let token_count =
-                self.estimate_change_tokens_by_size(resolved, &path, old_path.as_deref(), &status);
-            files.push(FileChange {
-                id: FileId {
-                    repo_id: self.repo_id.clone(),
-                    path: path.clone(),
-                },
-                path,
-                old_path,
+            parsed_files.push(ParsedDiffFile {
+                raw_status,
                 status,
-                status_label: raw_status,
-                additions: file_stats.additions,
-                deletions: file_stats.deletions,
-                is_binary: file_stats.is_binary,
-                token_count,
-                token_label: format_tokens(token_count),
+                old_path,
+                path,
+                stats: file_stats,
             });
         }
+
+        let token_counts = self.estimate_change_tokens_by_size_batch(resolved, &parsed_files);
+        let mut files = parsed_files
+            .into_iter()
+            .enumerate()
+            .map(|(index, parsed)| {
+                let token_count = token_counts.get(index).copied().unwrap_or_default();
+                FileChange {
+                    id: FileId {
+                        repo_id: self.repo_id.clone(),
+                        path: parsed.path.clone(),
+                    },
+                    path: parsed.path,
+                    old_path: parsed.old_path,
+                    status: parsed.status,
+                    status_label: parsed.raw_status,
+                    additions: parsed.stats.additions,
+                    deletions: parsed.stats.deletions,
+                    is_binary: parsed.stats.is_binary,
+                    token_count,
+                    token_label: format_tokens(token_count),
+                }
+            })
+            .collect::<Vec<_>>();
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
@@ -303,19 +337,7 @@ impl GitClient {
     }
 
     pub fn file_diff(&self, resolved: &ResolvedDiffSpec, file: &FileChange) -> Result<FileDiff> {
-        let path_for_diff = file.old_path.as_deref().unwrap_or(&file.path);
-        let mut args = vec!["diff", "--no-ext-diff"];
-        if resolved.spec.rename_detection {
-            args.push("--find-renames");
-        }
-        args.push(&resolved.left_rev);
-        args.push(&resolved.right_rev);
-        args.push("--");
-        args.push(path_for_diff);
-        if file.old_path.is_some() {
-            args.push(&file.path);
-        }
-        let patch = self.run(args)?;
+        let patch = self.file_patch(resolved, file)?;
         let (old_content, old_too_large) = if file.status == FileStatus::Added || file.is_binary {
             (None, false)
         } else {
@@ -337,6 +359,22 @@ impl GitClient {
             new_content,
             is_too_large,
         })
+    }
+
+    fn file_patch(&self, resolved: &ResolvedDiffSpec, file: &FileChange) -> Result<String> {
+        let path_for_diff = file.old_path.as_deref().unwrap_or(&file.path);
+        let mut args = vec!["diff", "--no-ext-diff"];
+        if resolved.spec.rename_detection {
+            args.push("--find-renames");
+        }
+        args.push(&resolved.left_rev);
+        args.push(&resolved.right_rev);
+        args.push("--");
+        args.push(path_for_diff);
+        if file.old_path.is_some() {
+            args.push(&file.path);
+        }
+        self.run(args)
     }
 
     pub fn file_preview(
@@ -418,21 +456,33 @@ impl GitClient {
         Ok(stats)
     }
 
-    fn estimate_change_tokens_by_size(
+    fn estimate_change_tokens_by_size_batch(
         &self,
         resolved: &ResolvedDiffSpec,
-        path: &str,
-        old_path: Option<&str>,
-        status: &FileStatus,
-    ) -> u32 {
-        let (rev, object_path) = if *status == FileStatus::Deleted {
-            (&resolved.left_rev, old_path.unwrap_or(path))
-        } else {
-            (&resolved.right_rev, path)
-        };
-        self.object_size(rev, object_path)
-            .map(estimate_tokens_by_bytes)
-            .unwrap_or_default()
+        files: &[ParsedDiffFile],
+    ) -> Vec<u32> {
+        let requests = files
+            .iter()
+            .map(|file| {
+                let (rev, object_path) = if file.status == FileStatus::Deleted {
+                    (
+                        resolved.left_rev.clone(),
+                        file.old_path.as_deref().unwrap_or(&file.path).to_string(),
+                    )
+                } else {
+                    (resolved.right_rev.clone(), file.path.clone())
+                };
+                ObjectSizeRequest {
+                    rev,
+                    path: object_path,
+                }
+            })
+            .collect::<Vec<_>>();
+        self.object_sizes(&requests)
+            .unwrap_or_else(|_| vec![None; requests.len()])
+            .into_iter()
+            .map(|bytes| bytes.map(estimate_tokens_by_bytes).unwrap_or_default())
+            .collect()
     }
 
     fn estimate_project_tokens_by_size(&self, path: &str) -> u32 {
@@ -459,6 +509,39 @@ impl GitClient {
         self.run(["cat-file", "-s", &format!("{rev}:{path}")])
             .ok()
             .and_then(|output| output.trim().parse().ok())
+    }
+
+    fn object_sizes(&self, requests: &[ObjectSizeRequest]) -> Result<Vec<Option<u64>>> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut child = Self::git_command()
+            .arg("-C")
+            .arg(&self.root)
+            .arg("cat-file")
+            .arg("--batch-check=%(objectsize)")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(stdin) = child.stdin.as_mut() {
+            for request in requests {
+                writeln!(stdin, "{}:{}", request.rev, request.path)?;
+            }
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(ReviewError::Git(stderr));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut sizes = stdout
+            .lines()
+            .map(|line| line.trim().parse::<u64>().ok())
+            .collect::<Vec<_>>();
+        sizes.resize(requests.len(), None);
+        Ok(sizes)
     }
 
     fn read_worktree_file_limited(&self, relative_path: &str) -> Result<(Option<String>, bool)> {
@@ -528,7 +611,7 @@ impl GitClient {
                 );
                 break;
             }
-            let patch = self.file_diff(resolved, file)?.patch;
+            let patch = self.file_patch(resolved, file)?;
             let content_compare = if file.status == FileStatus::Deleted {
                 None
             } else {
@@ -685,7 +768,7 @@ impl GitClient {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let output = Command::new("git")
+        let output = Self::git_command()
             .arg("-C")
             .arg(cwd)
             .args(args)
@@ -702,6 +785,18 @@ impl GitClient {
             stderr
         }))
     }
+
+    fn git_command() -> Command {
+        Command::new(resolve_git_binary())
+    }
+}
+
+fn resolve_git_binary() -> &'static str {
+    GIT_CANDIDATES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == "git" || Path::new(candidate).exists())
+        .unwrap_or("git")
 }
 
 #[derive(Clone, Debug, Default)]

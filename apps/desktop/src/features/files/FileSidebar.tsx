@@ -76,7 +76,7 @@ export function FileSidebar({
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={() => onSetVisibleSelection(true)}
-            title="Select visible files"
+            title="Select all files in this tab"
           >
             <CheckSquare size={15} />
           </Button>
@@ -86,7 +86,7 @@ export function FileSidebar({
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={() => onSetVisibleSelection(false)}
-            title="Deselect visible files"
+            title="Deselect all files in this tab"
           >
             <Square size={15} />
           </Button>

@@ -1,6 +1,12 @@
-import Editor, { DiffEditor, type Monaco } from "@monaco-editor/react";
+import Editor, {
+  DiffEditor,
+  type DiffOnMount,
+  type Monaco,
+  type OnMount,
+} from "@monaco-editor/react";
 import { FileWarning, Loader2 } from "lucide-react";
 import type { FileDiff, FileId, FilePreview } from "@/api";
+import { setupMonaco } from "@/components/monaco/setupMonaco";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
@@ -12,11 +18,16 @@ type FileInspectorProps = {
   viewMode: InspectorViewMode;
   selected: boolean;
   isLoading: boolean;
+  editorFontSize: number;
+  mouseWheelEditorZoom: boolean;
+  getInitialLine: (path: string) => number | undefined;
+  onEditorLineChange: (path: string, line: number) => void;
   onToggleSelected: (id: FileId) => void;
   onViewModeChange: (mode: InspectorViewMode) => void;
 };
 
 let monacoThemeDefined = false;
+setupMonaco();
 
 export default function FileInspector({
   diff,
@@ -24,6 +35,10 @@ export default function FileInspector({
   viewMode,
   selected,
   isLoading,
+  editorFontSize,
+  mouseWheelEditorZoom,
+  getInitialLine,
+  onEditorLineChange,
   onToggleSelected,
   onViewModeChange,
 }: FileInspectorProps) {
@@ -39,6 +54,10 @@ export default function FileInspector({
         viewMode={viewMode === "content" ? "result" : viewMode}
         selected={selected}
         isLoading={isLoading}
+        editorFontSize={editorFontSize}
+        mouseWheelEditorZoom={mouseWheelEditorZoom}
+        getInitialLine={getInitialLine}
+        onEditorLineChange={onEditorLineChange}
         onToggleSelected={onToggleSelected}
         onViewModeChange={onViewModeChange}
       />
@@ -46,7 +65,16 @@ export default function FileInspector({
   }
 
   if (preview) {
-    return <ContentInspector preview={preview} isLoading={isLoading} />;
+    return (
+      <ContentInspector
+        preview={preview}
+        isLoading={isLoading}
+        editorFontSize={editorFontSize}
+        mouseWheelEditorZoom={mouseWheelEditorZoom}
+        getInitialLine={getInitialLine}
+        onEditorLineChange={onEditorLineChange}
+      />
+    );
   }
 
   return <EmptyState label="Open a file to inspect its contents." />;
@@ -58,6 +86,10 @@ function DiffInspector({
   viewMode,
   selected,
   isLoading,
+  editorFontSize,
+  mouseWheelEditorZoom,
+  getInitialLine,
+  onEditorLineChange,
   onToggleSelected,
   onViewModeChange,
 }: FileInspectorProps & { diff: FileDiff; viewMode: "diff" | "result" }) {
@@ -102,7 +134,15 @@ function DiffInspector({
       </header>
 
       {viewMode === "result" ? (
-        <ResultEditor preview={preview} isLoading={isLoading} path={diff.file.path} />
+        <ResultEditor
+          preview={preview}
+          isLoading={isLoading}
+          path={diff.file.path}
+          editorFontSize={editorFontSize}
+          mouseWheelEditorZoom={mouseWheelEditorZoom}
+          getInitialLine={getInitialLine}
+          onEditorLineChange={onEditorLineChange}
+        />
       ) : hasFallback ? (
         <EmptyState
           label={
@@ -119,24 +159,27 @@ function DiffInspector({
           language={languageForPath(diff.file.path)}
           theme="ai-review-dark"
           beforeMount={defineMonacoTheme}
+          onMount={handleDiffMount(diff.file.path, getInitialLine, onEditorLineChange)}
           options={{
             automaticLayout: true,
             contextmenu: true,
             diffWordWrap: "off",
             folding: false,
             fontFamily: "Menlo, Monaco, Consolas, monospace",
-            fontSize: 13,
+            fontSize: editorFontSize,
             glyphMargin: false,
             ignoreTrimWhitespace: false,
-            lineDecorationsWidth: 4,
-            lineNumbersMinChars: 3,
+            lineDecorationsWidth: 0,
+            lineNumbersMinChars: 2,
             minimap: { enabled: false },
             originalEditable: false,
             overviewRulerLanes: 0,
+            padding: { top: 0, bottom: 0 },
             readOnly: true,
             renderIndicators: false,
             renderMarginRevertIcon: false,
             renderSideBySide: true,
+            mouseWheelZoom: mouseWheelEditorZoom,
             scrollbar: {
               horizontalScrollbarSize: 8,
               verticalScrollbarSize: 8,
@@ -153,9 +196,17 @@ function DiffInspector({
 function ContentInspector({
   preview,
   isLoading,
+  editorFontSize,
+  mouseWheelEditorZoom,
+  getInitialLine,
+  onEditorLineChange,
 }: {
   preview: FilePreview;
   isLoading: boolean;
+  editorFontSize: number;
+  mouseWheelEditorZoom: boolean;
+  getInitialLine: (path: string) => number | undefined;
+  onEditorLineChange: (path: string, line: number) => void;
 }) {
   return (
     <section className="editor-shell">
@@ -170,7 +221,15 @@ function ContentInspector({
           <span className="token-chip">{preview.tokenLabel} tok</span>
         </div>
       </header>
-      <ResultEditor preview={preview} isLoading={isLoading} path={preview.path} />
+      <ResultEditor
+        preview={preview}
+        isLoading={isLoading}
+        path={preview.path}
+        editorFontSize={editorFontSize}
+        mouseWheelEditorZoom={mouseWheelEditorZoom}
+        getInitialLine={getInitialLine}
+        onEditorLineChange={onEditorLineChange}
+      />
     </section>
   );
 }
@@ -179,10 +238,18 @@ function ResultEditor({
   preview,
   isLoading,
   path,
+  editorFontSize,
+  mouseWheelEditorZoom,
+  getInitialLine,
+  onEditorLineChange,
 }: {
   preview: FilePreview | null;
   isLoading: boolean;
   path: string;
+  editorFontSize: number;
+  mouseWheelEditorZoom: boolean;
+  getInitialLine: (path: string) => number | undefined;
+  onEditorLineChange: (path: string, line: number) => void;
 }) {
   if (isLoading) {
     return <LoadingState label="Loading content" />;
@@ -200,19 +267,22 @@ function ResultEditor({
       language={languageForPath(path)}
       theme="ai-review-dark"
       beforeMount={defineMonacoTheme}
+      onMount={handleEditorMount(path, getInitialLine, onEditorLineChange)}
       options={{
         automaticLayout: true,
         contextmenu: true,
         folding: false,
         fontFamily: "Menlo, Monaco, Consolas, monospace",
-        fontSize: 13,
+        fontSize: editorFontSize,
         glyphMargin: false,
-        lineDecorationsWidth: 4,
+        lineDecorationsWidth: 0,
         lineNumbers: "on",
-        lineNumbersMinChars: 3,
+        lineNumbersMinChars: 2,
         minimap: { enabled: false },
         overviewRulerLanes: 0,
+        padding: { top: 0, bottom: 0 },
         readOnly: true,
+        mouseWheelZoom: mouseWheelEditorZoom,
         scrollbar: {
           horizontalScrollbarSize: 8,
           verticalScrollbarSize: 8,
@@ -222,6 +292,49 @@ function ResultEditor({
       }}
     />
   );
+}
+
+function handleDiffMount(
+  path: string,
+  getInitialLine: (path: string) => number | undefined,
+  onEditorLineChange: (path: string, line: number) => void,
+): DiffOnMount {
+  return (editor) => {
+    const modified = editor.getModifiedEditor();
+    revealLine(modified, getInitialLine(path));
+    const disposable = modified.onDidChangeCursorPosition((event) => {
+      onEditorLineChange(path, event.position.lineNumber);
+    });
+    editor.onDidDispose(() => disposable.dispose());
+  };
+}
+
+function handleEditorMount(
+  path: string,
+  getInitialLine: (path: string) => number | undefined,
+  onEditorLineChange: (path: string, line: number) => void,
+): OnMount {
+  return (editor) => {
+    revealLine(editor, getInitialLine(path));
+    const disposable = editor.onDidChangeCursorPosition((event) => {
+      onEditorLineChange(path, event.position.lineNumber);
+    });
+    editor.onDidDispose(() => disposable.dispose());
+  };
+}
+
+function revealLine(
+  editor: Parameters<OnMount>[0],
+  line: number | undefined,
+) {
+  if (!line) {
+    return;
+  }
+  const model = editor.getModel();
+  const maxLine = model?.getLineCount() ?? line;
+  const lineNumber = Math.min(Math.max(line, 1), maxLine);
+  editor.setPosition({ lineNumber, column: 1 });
+  editor.revealLineInCenterIfOutsideViewport(lineNumber);
 }
 
 function EmptyState({ label }: { label: string }) {

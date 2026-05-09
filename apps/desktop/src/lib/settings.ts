@@ -17,6 +17,9 @@ export type DesktopSettings = {
   selectedSnippetId?: string;
   promptSnippets: PromptSnippet[];
   sidebarWidthPx?: number;
+  uiFontSize: number;
+  editorFontSize: number;
+  mouseWheelEditorZoom: boolean;
 };
 
 export type RepoWorkspaceState = {
@@ -51,6 +54,10 @@ const LOCAL_STORAGE_KEY = "ai-review:desktop-settings";
 export const MAX_INSTRUCTION_CHARS = 20_000;
 export const PROMPT_PREVIEW_CHARS = 100_000;
 export const DEFAULT_SNIPPET_ID = "code-review";
+export const MIN_UI_FONT_SIZE = 11;
+export const MAX_UI_FONT_SIZE = 18;
+export const MIN_EDITOR_FONT_SIZE = 11;
+export const MAX_EDITOR_FONT_SIZE = 24;
 export const CONTEXT_TEMPLATE_BODY = [
   "{{instructions}}",
   "",
@@ -100,6 +107,9 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   lastInstruction: "Review changes.",
   selectedSnippetId: DEFAULT_SNIPPET_ID,
   promptSnippets: builtInPromptSnippets(),
+  uiFontSize: 13,
+  editorFontSize: 13,
+  mouseWheelEditorZoom: true,
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -147,19 +157,9 @@ export function makePattern(pattern: string): PatternEntry {
 }
 
 export function normalizeSettings(input?: LegacyDesktopSettings | null): DesktopSettings {
-  const legacy = input;
   const promptSnippets = normalizePromptSnippets(
-    input?.promptSnippets ?? legacy?.promptTemplates,
+    input?.promptSnippets ?? input?.promptTemplates,
   );
-  const requestedSnippetId =
-    typeof input?.selectedSnippetId === "string"
-      ? input.selectedSnippetId
-      : legacy?.selectedTemplateId;
-  const selectedSnippetId =
-    typeof requestedSnippetId === "string" &&
-    promptSnippets.some((snippet) => snippet.id === requestedSnippetId)
-      ? requestedSnippetId
-      : DEFAULT_SNIPPET_ID;
   return {
     lastRepo: typeof input?.lastRepo === "string" ? input.lastRepo : undefined,
     recentRepos: Array.isArray(input?.recentRepos)
@@ -175,12 +175,42 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
       DEFAULT_SETTINGS.projectIgnorePatterns,
     ),
     lastInstruction: normalizeInstruction(input?.lastInstruction),
-    selectedSnippetId,
+    selectedSnippetId: normalizeSelectedSnippetId(input, promptSnippets),
     promptSnippets,
     ...(typeof input?.sidebarWidthPx === "number" && Number.isFinite(input.sidebarWidthPx)
       ? { sidebarWidthPx: Math.round(input.sidebarWidthPx) }
       : {}),
+    uiFontSize: normalizeNumber(
+      input?.uiFontSize,
+      DEFAULT_SETTINGS.uiFontSize,
+      MIN_UI_FONT_SIZE,
+      MAX_UI_FONT_SIZE,
+    ),
+    editorFontSize: normalizeNumber(
+      input?.editorFontSize,
+      DEFAULT_SETTINGS.editorFontSize,
+      MIN_EDITOR_FONT_SIZE,
+      MAX_EDITOR_FONT_SIZE,
+    ),
+    mouseWheelEditorZoom:
+      typeof input?.mouseWheelEditorZoom === "boolean"
+        ? input.mouseWheelEditorZoom
+        : DEFAULT_SETTINGS.mouseWheelEditorZoom,
   };
+}
+
+function normalizeSelectedSnippetId(
+  input: LegacyDesktopSettings | null | undefined,
+  promptSnippets: PromptSnippet[],
+) {
+  const requestedSnippetId =
+    typeof input?.selectedSnippetId === "string"
+      ? input.selectedSnippetId
+      : input?.selectedTemplateId;
+  return typeof requestedSnippetId === "string" &&
+    promptSnippets.some((snippet) => snippet.id === requestedSnippetId)
+    ? requestedSnippetId
+    : DEFAULT_SNIPPET_ID;
 }
 
 export function resetIgnoreDefaults(settings: DesktopSettings): DesktopSettings {
@@ -270,6 +300,18 @@ function normalizePatterns(
       enabled: entry.enabled !== false,
     }))
     .filter((entry) => entry.pattern.trim());
+}
+
+function normalizeNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(Math.max(Math.round(value), min), max);
 }
 
 function normalizeWorkspaces(input: unknown): Record<string, RepoWorkspaceState> {

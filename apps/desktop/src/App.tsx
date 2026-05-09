@@ -1,5 +1,5 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   type CommitInfo,
   type DiffMode,
@@ -12,7 +12,6 @@ import {
   loadFilePreview,
   listProjectFiles,
   listRefs,
-  loadFileDiff,
   openRepo,
   type ProjectFile,
   type RefInfo,
@@ -63,9 +62,16 @@ import { FileSidebar } from "@/features/files/FileSidebar";
 import { InspectorPane } from "@/features/inspector/InspectorPane";
 import { PromptBar } from "@/features/prompt/PromptBar";
 import { RepositoryBar } from "@/features/repo/RepositoryBar";
+import {
+  cachedPreviewForDiff,
+  type FileContentCaches,
+  loadTreeFileContent,
+  rememberPreviewForDiff,
+} from "@/features/inspector/fileContentCache";
 import { usePromptActions } from "@/features/prompt/usePromptActions";
 import { usePersistentSidebar } from "@/lib/usePersistentSidebar";
 import { useDesktopStartup } from "@/lib/useDesktopStartup";
+import { useFontShortcuts } from "@/lib/useFontShortcuts";
 import { usePromptDraftPersistence } from "@/lib/usePromptDraftPersistence";
 import { useWorkspacePersistence } from "@/lib/useWorkspacePersistence";
 
@@ -107,7 +113,13 @@ export default function App() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<ToastState>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const diffLoadSeq = useRef(0);
   const fileLoadSeq = useRef(0);
+  const editorLineByPath = useRef<Record<string, number>>({});
+  const fileContentCaches = useRef<FileContentCaches>({
+    diffs: new Map(),
+    previews: new Map(),
+  });
   const {
     workspaceRef,
     setSidebarWidth,
@@ -136,6 +148,8 @@ export default function App() {
       setToast({ message: error, kind: "error" });
     }
   }, [error]);
+
+  useFontShortcuts(setSettings);
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
   const branchRefs = refs;
@@ -184,6 +198,13 @@ export default function App() {
     () => buildTreeRows(visibleFiles, expandedFolders[activeTab], selectedSet, search, staleSet),
     [activeTab, expandedFolders, search, selectedSet, staleSet, visibleFiles],
   );
+  const appShellStyle = useMemo(
+    () =>
+      ({
+        "--ui-font-size": `${settings.uiFontSize}px`,
+      }) as CSSProperties,
+    [settings.uiFontSize],
+  );
 
   usePromptDraftPersistence({
     settingsLoaded,
@@ -211,7 +232,7 @@ export default function App() {
         setProjectLoadedForKey(currentDiffKey);
         setExpandedFolders((current) => ({
           ...current,
-          project: defaultExpandedForDiff(files.map((file) => file.path)),
+          project: new Set(),
         }));
       })
       .catch((caught: unknown) => setError(String(caught)))
@@ -297,6 +318,8 @@ export default function App() {
       setInspectorMode("diff");
       setProjectFiles([]);
       setProjectLoadedForKey("");
+      fileContentCaches.current.diffs.clear();
+      fileContentCaches.current.previews.clear();
 
       const nextRefs = await listRefs(opened.snapshot.repoId);
       setRefs(nextRefs);
@@ -448,6 +471,8 @@ export default function App() {
     if (!base || !compare) {
       return;
     }
+    const requestId = diffLoadSeq.current + 1;
+    diffLoadSeq.current = requestId;
     const diffResult = await setDiffSpec(
       repoId,
       {
@@ -458,6 +483,9 @@ export default function App() {
       },
       activeSettings,
     );
+    if (diffLoadSeq.current !== requestId) {
+      return;
+    }
     let nextSelection = diffResult.selection;
     const key = diffKey(diffResult.summary);
     const workspaceForPrompt = restoreWorkspace ?? settings.workspacesByRepo[repoRoot];
@@ -476,6 +504,9 @@ export default function App() {
             selected: true,
           })
         : await updateSelection(repoId, { type: "clear" });
+      if (diffLoadSeq.current !== requestId) {
+        return;
+      }
     }
     setSummary(diffResult.summary);
     setSelection(nextSelection);
@@ -493,11 +524,11 @@ export default function App() {
     if (nextOpen) {
       const treeFile = diffToTreeFile(nextOpen);
       const restoredMode = restoreWorkspace?.fileViewModeByPath?.[nextOpen.path] ?? "diff";
-      const openFile = () => void loadFileDetails(repoId, treeFile, restoredMode);
+      const openFile = () => void loadFileDetails(repoId, treeFile, restoredMode, key);
       if (options.deferOpen) {
         window.setTimeout(openFile, 150);
       } else {
-        await loadFileDetails(repoId, treeFile, restoredMode);
+        await loadFileDetails(repoId, treeFile, restoredMode, key);
       }
       persistWorkspaceForRepo(
         repoRoot,
@@ -539,10 +570,12 @@ export default function App() {
     repoId: string,
     file: TreeFile,
     nextMode?: InspectorViewMode,
+    cacheScopeOverride?: string,
   ) {
     const requestId = fileLoadSeq.current + 1;
     fileLoadSeq.current = requestId;
     const openingDiff = file.isDiffFile;
+    const cacheScope = cacheScopeOverride || currentDiffKey || repoId;
     const resolvedMode = nextMode ?? fileViewModes[file.path] ?? (openingDiff ? "diff" : "content");
     setOpenedPath(file.path);
     setInspectorMode(resolvedMode);
@@ -554,25 +587,19 @@ export default function App() {
       setFileDiff(null);
     }
     try {
-      if (openingDiff) {
-        const diff = await loadFileDiff(repoId, file.id);
-        if (fileLoadSeq.current !== requestId) {
-          return;
-        }
-        setFileDiff(diff);
-        if (resolvedMode === "result") {
-          const preview = await loadFilePreview(repoId, file.id);
-          if (fileLoadSeq.current !== requestId) {
-            return;
-          }
-          setFilePreview(preview);
-        }
-      } else {
-        const preview = await loadFilePreview(repoId, file.id);
-        if (fileLoadSeq.current !== requestId) {
-          return;
-        }
-        setFilePreview(preview);
+      const loaded = await loadTreeFileContent({
+        repoId,
+        file,
+        mode: resolvedMode,
+        cacheScope,
+        caches: fileContentCaches.current,
+      });
+      if (fileLoadSeq.current !== requestId) {
+        return;
+      }
+      setFileDiff(loaded.diff);
+      if (loaded.preview) {
+        setFilePreview(loaded.preview);
       }
       persistWorkspace({ openedPath: file.path }, selection);
     } catch (caught) {
@@ -599,13 +626,35 @@ export default function App() {
     setFileViewModes(nextModes);
     persistWorkspace({ fileViewModeByPath: nextModes }, selection);
     if (nextMode === "result" && fileDiff && !filePreview) {
+      const cacheScope = currentDiffKey || repo.repoId;
+      const cachedPreview = cachedPreviewForDiff(
+        fileContentCaches.current,
+        cacheScope,
+        fileDiff,
+      );
+      if (cachedPreview) {
+        rememberPreviewForDiff(fileContentCaches.current, cacheScope, fileDiff, cachedPreview);
+        setFilePreview(cachedPreview);
+        return;
+      }
+      const requestId = fileLoadSeq.current + 1;
+      fileLoadSeq.current = requestId;
       setIsFileLoading(true);
       try {
-        setFilePreview(await loadFilePreview(repo.repoId, fileDiff.file.id));
+        const preview = await loadFilePreview(repo.repoId, fileDiff.file.id);
+        if (fileLoadSeq.current !== requestId) {
+          return;
+        }
+        rememberPreviewForDiff(fileContentCaches.current, cacheScope, fileDiff, preview);
+        setFilePreview(preview);
       } catch (caught) {
-        setError(String(caught));
+        if (fileLoadSeq.current === requestId) {
+          setError(String(caught));
+        }
       } finally {
-        setIsFileLoading(false);
+        if (fileLoadSeq.current === requestId) {
+          setIsFileLoading(false);
+        }
       }
     }
   }
@@ -807,7 +856,7 @@ export default function App() {
   }
 
   return (
-    <main className="dark app-shell">
+    <main className="dark app-shell" style={appShellStyle}>
       <RepositoryBar
         repo={repo}
         recentRepos={settings.recentRepos}
@@ -895,6 +944,12 @@ export default function App() {
           viewMode={inspectorMode}
           selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
           isLoading={isFileLoading}
+          editorFontSize={settings.editorFontSize}
+          mouseWheelEditorZoom={settings.mouseWheelEditorZoom}
+          getInitialLine={(path) => editorLineByPath.current[path]}
+          onEditorLineChange={(path, line) => {
+            editorLineByPath.current[path] = line;
+          }}
           onToggleSelected={(id) => void handleToggleFile(id)}
           onViewModeChange={(nextMode) => void handleInspectorModeChange(nextMode)}
         />
