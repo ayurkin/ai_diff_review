@@ -9,7 +9,6 @@ import {
   type FileDiff,
   type FilePreview,
   listCommits,
-  loadFilePreview,
   listProjectFiles,
   listRefs,
   openRepo,
@@ -17,13 +16,11 @@ import {
   type RefInfo,
   type RepoSnapshot,
   type SelectionSnapshot,
-  updateSelection,
 } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { PromptComposerSheet } from "@/components/PromptComposerSheet";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import {
-  appendUniqueCommits,
   chooseBaseBranch,
   clampSidebarWidth,
   DEFAULT_PROMPT_DRAFT,
@@ -33,7 +30,6 @@ import {
   expandedParentFolders,
   type TabKey,
   type ToastState,
-  toggleSnapshot,
   validBranch,
   validCommit,
 } from "@/lib/appState";
@@ -56,17 +52,25 @@ import {
   toReviewSettings,
 } from "@/lib/settings";
 import { CompareBar } from "@/features/compare/CompareBar";
+import {
+  changeBranchState,
+  changeCommitState,
+  changeModeState,
+  changeRenameDetectionState,
+  loadMoreCommitsState,
+  refreshCurrentDiffState,
+} from "@/features/compare/compareActions";
 import { refreshDiffState } from "@/features/compare/refreshDiffState";
 import { FileSidebar } from "@/features/files/FileSidebar";
+import { setManySelection, toggleFileSelection } from "@/features/files/selectionActions";
 import { InspectorPane } from "@/features/inspector/InspectorPane";
 import { PromptBar } from "@/features/prompt/PromptBar";
 import { RepositoryBar } from "@/features/repo/RepositoryBar";
 import {
-  cachedPreviewForDiff,
+  changeInspectorModeState,
   type FileContentCaches,
-  loadTreeFileContent,
-  rememberPreviewForDiff,
-} from "@/features/inspector/fileContentCache";
+  loadFileDetailsState,
+} from "@/features/inspector/fileInspectorActions";
 import { usePromptActions } from "@/features/prompt/usePromptActions";
 import { usePersistentSidebar } from "@/lib/usePersistentSidebar";
 import { useDesktopStartup } from "@/lib/useDesktopStartup";
@@ -272,6 +276,12 @@ export default function App() {
     setBusy: setIsBusy,
     showToast,
   });
+  const commitSetters = {
+    setBaseCommits,
+    setCompareCommits,
+    setBaseCommitNextSkip,
+    setCompareCommitNextSkip,
+  };
 
   async function handleChooseRepository() {
     setError("");
@@ -381,81 +391,34 @@ export default function App() {
     }
   }
 
-  async function loadCommitOptions(
-    repoId: string,
-    branch: string,
-    side: "base" | "compare",
-  ) {
-    if (!branch) {
-      if (side === "base") {
-        setBaseCommits([]);
-      } else {
-        setCompareCommits([]);
-      }
-      return [];
-    }
-    const page = await listCommits(repoId, branch);
-    if (side === "base") {
-      setBaseCommits(page.commits);
-      setBaseCommitNextSkip(page.nextSkip);
-    } else {
-      setCompareCommits(page.commits);
-      setCompareCommitNextSkip(page.nextSkip);
-    }
-    return page.commits;
-  }
-
   async function loadMoreCommits(side: "base" | "compare") {
-    if (!repo) {
-      return;
-    }
-    const branch = side === "base" ? baseBranch : compareBranch;
-    const nextSkip = side === "base" ? baseCommitNextSkip : compareCommitNextSkip;
-    if (!branch || nextSkip === undefined) {
-      return;
-    }
-    setLoadingMoreCommits(side);
-    try {
-      const page = await listCommits(repo.repoId, branch, nextSkip);
-      if (side === "base") {
-        setBaseCommits((current) => appendUniqueCommits(current, page.commits));
-        setBaseCommitNextSkip(page.nextSkip);
-      } else {
-        setCompareCommits((current) => appendUniqueCommits(current, page.commits));
-        setCompareCommitNextSkip(page.nextSkip);
-      }
-    } catch (caught) {
-      setError(String(caught));
-    } finally {
-      setLoadingMoreCommits(null);
-    }
+    await loadMoreCommitsState({
+      repo,
+      side,
+      branch: side === "base" ? baseBranch : compareBranch,
+      nextSkip: side === "base" ? baseCommitNextSkip : compareCommitNextSkip,
+      setters: commitSetters,
+      setLoadingMoreCommits,
+      setError,
+    });
   }
 
   async function refreshCurrentDiff() {
-    if (!repo) {
-      return;
-    }
-    setIsBusy(true);
-    setError("");
-    try {
-      await refreshDiff(
-        repo.root,
-        repo.repoId,
-        baseBranch,
-        compareBranch,
-        baseCommit,
-        compareCommit,
-        mode,
-        renameDetection,
-        reviewSettings,
-        openedPath,
-      );
-      showToast("Diff refreshed");
-    } catch (caught) {
-      setError(String(caught));
-    } finally {
-      setIsBusy(false);
-    }
+    await refreshCurrentDiffState({
+      repo,
+      baseBranch,
+      compareBranch,
+      baseCommit,
+      compareCommit,
+      mode,
+      renameDetection,
+      reviewSettings,
+      openedPath,
+      refreshDiff,
+      setBusy: setIsBusy,
+      setError,
+      showToast,
+    });
   }
 
   async function refreshDiff(
@@ -510,91 +473,48 @@ export default function App() {
     nextMode?: InspectorViewMode,
     cacheScopeOverride?: string,
   ) {
-    const requestId = fileLoadSeq.current + 1;
-    fileLoadSeq.current = requestId;
-    const openingDiff = file.isDiffFile;
-    const cacheScope = cacheScopeOverride || currentDiffKey || repoId;
-    const resolvedMode = nextMode ?? fileViewModes[file.path] ?? (openingDiff ? "diff" : "content");
-    setOpenedPath(file.path);
-    setInspectorMode(resolvedMode);
-    setIsFileLoading(true);
-    setError("");
-    if (openingDiff) {
-      setFilePreview(null);
-    } else {
-      setFileDiff(null);
-    }
-    try {
-      const loaded = await loadTreeFileContent({
-        repoId,
-        file,
-        mode: resolvedMode,
-        cacheScope,
-        caches: fileContentCaches.current,
-      });
-      if (fileLoadSeq.current !== requestId) {
-        return;
-      }
-      setFileDiff(loaded.diff);
-      if (loaded.preview) {
-        setFilePreview(loaded.preview);
-      }
-      persistWorkspace({ openedPath: file.path }, selection);
-    } catch (caught) {
-      if (fileLoadSeq.current === requestId) {
-        if (openingDiff) {
-          setFileDiff(null);
-        }
-        setFilePreview(null);
-        setError(String(caught));
-      }
-    } finally {
-      if (fileLoadSeq.current === requestId) {
-        setIsFileLoading(false);
-      }
-    }
+    await loadFileDetailsState({
+      repoId,
+      file,
+      mode: nextMode,
+      cacheScopeOverride,
+      currentDiffKey,
+      fileViewModes,
+      selection,
+      fileLoadSeq,
+      fileContentCaches,
+      setOpenedPath,
+      setInspectorMode,
+      setIsFileLoading,
+      setFileDiff,
+      setFilePreview,
+      setError,
+      persistWorkspace,
+    });
   }
 
   async function handleInspectorModeChange(nextMode: InspectorViewMode) {
     if (!repo || !openedPath) {
       return;
     }
-    setInspectorMode(nextMode);
-    const nextModes = { ...fileViewModes, [openedPath]: nextMode };
-    setFileViewModes(nextModes);
-    persistWorkspace({ fileViewModeByPath: nextModes }, selection);
-    if (nextMode === "result" && fileDiff && !filePreview) {
-      const cacheScope = currentDiffKey || repo.repoId;
-      const cachedPreview = cachedPreviewForDiff(
-        fileContentCaches.current,
-        cacheScope,
-        fileDiff,
-      );
-      if (cachedPreview) {
-        rememberPreviewForDiff(fileContentCaches.current, cacheScope, fileDiff, cachedPreview);
-        setFilePreview(cachedPreview);
-        return;
-      }
-      const requestId = fileLoadSeq.current + 1;
-      fileLoadSeq.current = requestId;
-      setIsFileLoading(true);
-      try {
-        const preview = await loadFilePreview(repo.repoId, fileDiff.file.id);
-        if (fileLoadSeq.current !== requestId) {
-          return;
-        }
-        rememberPreviewForDiff(fileContentCaches.current, cacheScope, fileDiff, preview);
-        setFilePreview(preview);
-      } catch (caught) {
-        if (fileLoadSeq.current === requestId) {
-          setError(String(caught));
-        }
-      } finally {
-        if (fileLoadSeq.current === requestId) {
-          setIsFileLoading(false);
-        }
-      }
-    }
+    await changeInspectorModeState({
+      repoId: repo.repoId,
+      openedPath,
+      mode: nextMode,
+      fileViewModes,
+      selection,
+      currentDiffKey,
+      fileDiff,
+      filePreview,
+      fileLoadSeq,
+      fileContentCaches,
+      setInspectorMode,
+      setFileViewModes,
+      setIsFileLoading,
+      setFilePreview,
+      setError,
+      persistWorkspace,
+    });
   }
 
   async function handleOpenFile(file: TreeFile) {
@@ -608,34 +528,28 @@ export default function App() {
     if (!repo) {
       return;
     }
-    const previous = selection;
-    const optimistic = toggleSnapshot(selection, id);
-    setSelection(optimistic);
-    try {
-      const nextSelection = await updateSelection(repo.repoId, { type: "toggle", fileId: id });
-      setSelection(nextSelection);
-      persistWorkspace({}, nextSelection);
-    } catch (caught) {
-      setSelection(previous);
-      setError(String(caught));
-    }
+    await toggleFileSelection({
+      repoId: repo.repoId,
+      id,
+      selection,
+      setSelection,
+      setError,
+      persistWorkspace,
+    });
   }
 
   async function handleSetMany(ids: FileId[], selected: boolean) {
-    if (!repo || ids.length === 0) {
+    if (!repo) {
       return;
     }
-    try {
-      const nextSelection = await updateSelection(repo.repoId, {
-        type: "setMany",
-        fileIds: ids,
-        selected,
-      });
-      setSelection(nextSelection);
-      persistWorkspace({}, nextSelection);
-    } catch (caught) {
-      setError(String(caught));
-    }
+    await setManySelection({
+      repoId: repo.repoId,
+      ids,
+      selected,
+      setSelection,
+      setError,
+      persistWorkspace,
+    });
   }
 
   async function setVisibleSelection(selected: boolean) {
@@ -644,95 +558,69 @@ export default function App() {
   }
 
   async function handleBranchChange(side: "base" | "compare", branch: string) {
-    if (!repo) {
-      return;
-    }
-    const nextBase = side === "base" ? branch : baseBranch;
-    const nextCompare = side === "compare" ? branch : compareBranch;
-    const nextBaseCommit = side === "base" ? "" : baseCommit;
-    const nextCompareCommit = side === "compare" ? "" : compareCommit;
-    if (side === "base") {
-      setBaseBranch(branch);
-      setBaseCommit("");
-    } else {
-      setCompareBranch(branch);
-      setCompareCommit("");
-    }
-    await loadCommitOptions(repo.repoId, branch, side);
-    await refreshDiff(
-      repo.root,
-      repo.repoId,
-      nextBase,
-      nextCompare,
-      nextBaseCommit,
-      nextCompareCommit,
+    await changeBranchState({
+      repo,
+      side,
+      branch,
+      baseBranch,
+      compareBranch,
+      baseCommit,
+      compareCommit,
       mode,
       renameDetection,
-    );
+      setters: commitSetters,
+      setBaseBranch,
+      setCompareBranch,
+      setBaseCommit,
+      setCompareCommit,
+      refreshDiff,
+    });
   }
 
   async function handleCommitChange(side: "base" | "compare", sha: string) {
-    if (!repo) {
-      return;
-    }
-    const normalized = sha === "tip" ? "" : sha;
-    const nextBaseCommit = side === "base" ? normalized : baseCommit;
-    const nextCompareCommit = side === "compare" ? normalized : compareCommit;
-    const nextMode = normalized ? "exact" : mode;
-    if (side === "base") {
-      setBaseCommit(normalized);
-    } else {
-      setCompareCommit(normalized);
-    }
-    if (nextMode !== mode) {
-      setMode(nextMode);
-    }
-    await refreshDiff(
-      repo.root,
-      repo.repoId,
+    await changeCommitState({
+      repo,
+      side,
+      sha,
       baseBranch,
       compareBranch,
-      nextBaseCommit,
-      nextCompareCommit,
-      nextMode,
+      baseCommit,
+      compareCommit,
+      mode,
       renameDetection,
-    );
+      setBaseCommit,
+      setCompareCommit,
+      setMode,
+      refreshDiff,
+    });
   }
 
   async function handleModeChange(value: string) {
-    if (!value || (value !== "mergeBase" && value !== "exact")) {
-      return;
-    }
-    const nextMode: DiffMode = value;
-    setMode(nextMode);
-    if (repo) {
-      await refreshDiff(
-        repo.root,
-        repo.repoId,
-        baseBranch,
-        compareBranch,
-        baseCommit,
-        compareCommit,
-        nextMode,
-        renameDetection,
-      );
-    }
+    await changeModeState({
+      repo,
+      value,
+      baseBranch,
+      compareBranch,
+      baseCommit,
+      compareCommit,
+      renameDetection,
+      setMode,
+      refreshDiff,
+    });
   }
 
   async function handleRenameDetectionChange(enabled: boolean) {
-    setRenameDetection(enabled);
-    if (repo) {
-      await refreshDiff(
-        repo.root,
-        repo.repoId,
-        baseBranch,
-        compareBranch,
-        baseCommit,
-        compareCommit,
-        mode,
-        enabled,
-      );
-    }
+    await changeRenameDetectionState({
+      repo,
+      enabled,
+      baseBranch,
+      compareBranch,
+      baseCommit,
+      compareCommit,
+      mode,
+      setRenameDetection,
+      refreshDiff,
+    });
   }
 
   async function handleSaveSettings(nextSettings: DesktopSettings) {
