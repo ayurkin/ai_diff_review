@@ -1,0 +1,51 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  desktop:
+    name: Build and test desktop
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile extension
+        run: npm run compile
+
+      - name: Test extension
+        run: npm test
+
+      - name: Lint desktop and Rust
+        run: npm run lint
+
+      - name: Test Rust workspace
+        run: cargo test --workspace
+
+      - name: Build desktop frontend
+        run: npm run desktop:frontend:build
+
+      - name: Build desktop bundle
+        run: npm run desktop:build
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-review-helper-dmg
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
