@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import type { FileId, FileDiff, FilePreview } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
 const FileInspector = lazy(() => import("@/components/FileInspector"));
 
@@ -13,6 +14,7 @@ type InspectorPaneProps = {
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
   onToggleSelected: (id: FileId) => void;
@@ -27,6 +29,7 @@ export function InspectorPane({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  colorTheme,
   getInitialLine,
   onEditorLineChange,
   onToggleSelected,
@@ -44,6 +47,7 @@ export function InspectorPane({
             isLoading={isLoading}
             editorFontSize={editorFontSize}
             mouseWheelEditorZoom={mouseWheelEditorZoom}
+            colorTheme={colorTheme}
             getInitialLine={getInitialLine}
             onEditorLineChange={onEditorLineChange}
             onToggleSelected={onToggleSelected}

@@ -17,10 +17,13 @@ export type DesktopSettings = {
   selectedSnippetId?: string;
   promptSnippets: PromptSnippet[];
   sidebarWidthPx?: number;
+  theme: AppTheme;
   uiFontSize: number;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
 };
+
+export type AppTheme = "dark" | "light" | "system";
 
 export type RepoWorkspaceState = {
   repoPath: string;
@@ -107,6 +110,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   lastInstruction: "Review changes.",
   selectedSnippetId: DEFAULT_SNIPPET_ID,
   promptSnippets: builtInPromptSnippets(),
+  theme: "dark",
   uiFontSize: 13,
   editorFontSize: 13,
   mouseWheelEditorZoom: true,
@@ -180,6 +184,7 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
     ...(typeof input?.sidebarWidthPx === "number" && Number.isFinite(input.sidebarWidthPx)
       ? { sidebarWidthPx: Math.round(input.sidebarWidthPx) }
       : {}),
+    theme: normalizeTheme(input?.theme),
     uiFontSize: normalizeNumber(
       input?.uiFontSize,
       DEFAULT_SETTINGS.uiFontSize,
@@ -197,6 +202,12 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
         ? input.mouseWheelEditorZoom
         : DEFAULT_SETTINGS.mouseWheelEditorZoom,
   };
+}
+
+function normalizeTheme(value: unknown): AppTheme {
+  return value === "light" || value === "system" || value === "dark"
+    ? value
+    : DEFAULT_SETTINGS.theme;
 }
 
 function normalizeSelectedSnippetId(

@@ -3,7 +3,7 @@
   max-width: min(520px, 96vw);
   gap: 0;
   border-left: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .prompt-composer-sheet {
@@ -11,14 +11,14 @@
   max-width: min(960px, calc(100vw - 64px));
   gap: 0;
   border-left: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .settings-sheet [data-slot="sheet-header"],
 .prompt-composer-sheet [data-slot="sheet-header"] {
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .settings-sheet [data-slot="sheet-footer"],
@@ -29,7 +29,7 @@
   justify-content: flex-end;
   gap: 8px;
   border-top: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .settings-scroll,
@@ -46,13 +46,13 @@
 }
 
 .primary-action {
-  border: 1px solid rgba(97, 175, 239, 0.7);
-  background: #61afef;
-  color: #11151b;
+  border: 1px solid color-mix(in srgb, var(--primary), transparent 30%);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .primary-action:hover {
-  background: #7cc0f4;
+  background: color-mix(in srgb, var(--primary), white 18%);
 }
 
 .pattern-section {
@@ -74,7 +74,7 @@
 .settings-field {
   display: grid;
   gap: 5px;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
@@ -86,7 +86,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #d7dae0;
+  color: var(--text-strong);
   font-size: 12px;
 }
 
@@ -99,19 +99,19 @@
 
 .pattern-section h3 {
   margin: 0;
-  color: #d7dae0;
+  color: var(--text-strong);
   font-size: 13px;
   font-weight: 700;
 }
 
 .pattern-section p {
   margin: 2px 0 0;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
 .pattern-section-head span {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
@@ -145,5 +145,9 @@
 .pattern-row:hover .pattern-input,
 .pattern-input:focus-visible {
   border-color: var(--border);
-  background: #242832;
+  background: var(--card);
+}
+
+.settings-field-full {
+  width: min(260px, 100%);
 }

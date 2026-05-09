@@ -5,7 +5,7 @@
   gap: 12px;
   padding: 7px 10px;
   border-top: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .prompt-bar-summary,
@@ -22,7 +22,7 @@
 }
 
 .prompt-bar-summary {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
@@ -44,14 +44,14 @@
   max-width: min(560px, calc(100vw - 28px));
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #1f232b;
-  color: #d7dae0;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  box-shadow: 0 18px 50px var(--shadow-color);
   padding: 9px 12px;
   font-size: 12px;
 }
 
 .toast-error {
-  border-color: rgba(224, 108, 117, 0.45);
-  color: #e06c75;
+  border-color: var(--diff-del-border);
+  color: var(--diff-del-fg);
 }

@@ -15,6 +15,7 @@ import { RepositoryBar } from "@/features/repo/RepositoryBar";
 import { type TabKey, type ToastState } from "@/lib/appState";
 import { formatTokens, type TreeFile, type TreeRow } from "@/lib/fileTree";
 import type { DesktopSettings } from "@/lib/settings";
+import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
 type AppShellProps = {
   activeTab: TabKey;
@@ -48,6 +49,7 @@ type AppShellProps = {
   promptPreview: string;
   renameDetection: boolean;
   repo: RepoSnapshot | null;
+  resolvedTheme: ResolvedTheme;
   search: string;
   selectedSet: Set<string>;
   selectedTokenTotal: number;
@@ -120,6 +122,7 @@ export function AppShell(props: AppShellProps) {
     promptPreview,
     renameDetection,
     repo,
+    resolvedTheme,
     search,
     selectedSet,
     selectedTokenTotal,
@@ -135,7 +138,10 @@ export function AppShell(props: AppShellProps) {
   } = props;
 
   return (
-    <main className="dark app-shell" style={appShellStyle}>
+    <main
+      className={`${resolvedTheme === "dark" ? "dark " : ""}app-shell`}
+      style={appShellStyle}
+    >
       <RepositoryBar
         repo={repo}
         recentRepos={settings.recentRepos}
@@ -211,6 +217,7 @@ export function AppShell(props: AppShellProps) {
           isLoading={isFileLoading}
           editorFontSize={settings.editorFontSize}
           mouseWheelEditorZoom={settings.mouseWheelEditorZoom}
+          colorTheme={resolvedTheme}
           getInitialLine={props.getInitialLine}
           onEditorLineChange={props.onEditorLineChange}
           onToggleSelected={props.onToggleFile}

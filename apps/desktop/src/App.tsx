@@ -23,6 +23,7 @@ import { usePromptController } from "@/features/prompt/usePromptController";
 import { usePersistentSidebar } from "@/lib/usePersistentSidebar";
 import { useDesktopStartup } from "@/lib/useDesktopStartup";
 import { useFontShortcuts } from "@/lib/useFontShortcuts";
+import { useResolvedTheme } from "@/lib/useResolvedTheme";
 import { useToastState } from "@/lib/useToastState";
 import { useWorkspacePersistence } from "@/lib/useWorkspacePersistence";
 
@@ -49,6 +50,7 @@ export default function App() {
   } = usePersistentSidebar(persistSidebarWidth);
 
   useFontShortcuts(setSettings);
+  const resolvedTheme = useResolvedTheme(settings.theme);
 
   const reviewSettings = useMemo(() => toReviewSettings(settings), [settings]);
   const compare = useCompareController({
@@ -217,8 +219,9 @@ export default function App() {
     fileDiff, filePreview, handleSplitDoubleClick, handleSplitPointerDown, inspectorMode, isBusy,
     isFileLoading, isProjectLoading, loadingMoreCommits, mode, openedPath, projectLoadedForKey,
     projectTreeFiles, promptComposerOpen, promptDraft, promptPreview, renameDetection, repo, search,
-    selectedSet, selectedTokenTotal, selectionCount: selection.selected.length, settings, settingsOpen,
-    summary, toast, treeRows, treeRowHeight, visibleFiles, workspaceRef, getInitialLine,
+    resolvedTheme, selectedSet, selectedTokenTotal, selectionCount: selection.selected.length,
+    settings, settingsOpen, summary, toast, treeRows, treeRowHeight, visibleFiles, workspaceRef,
+    getInitialLine,
     onActiveTabChange: fileTreeActions.changeActiveTab,
     onBranchChange: (side: "base" | "compare", value: string) => void compare.changeBranch(side, value),
     onChooseRepository: () => void handleChooseRepository(),

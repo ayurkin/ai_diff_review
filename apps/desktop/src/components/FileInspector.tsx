@@ -1,14 +1,15 @@
 import Editor, {
   DiffEditor,
   type DiffOnMount,
-  type Monaco,
   type OnMount,
 } from "@monaco-editor/react";
 import { FileWarning, Loader2 } from "lucide-react";
 import type { FileDiff, FileId, FilePreview } from "@/api";
 import { setupMonaco } from "@/components/monaco/setupMonaco";
+import { defineMonacoThemes, monacoThemeName } from "@/components/monaco/themes";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
 export type InspectorViewMode = "diff" | "result" | "content";
 
@@ -20,13 +21,13 @@ type FileInspectorProps = {
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
   onToggleSelected: (id: FileId) => void;
   onViewModeChange: (mode: InspectorViewMode) => void;
 };
 
-let monacoThemeDefined = false;
 setupMonaco();
 
 export default function FileInspector({
@@ -37,6 +38,7 @@ export default function FileInspector({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  colorTheme,
   getInitialLine,
   onEditorLineChange,
   onToggleSelected,
@@ -56,6 +58,7 @@ export default function FileInspector({
         isLoading={isLoading}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
+        colorTheme={colorTheme}
         getInitialLine={getInitialLine}
         onEditorLineChange={onEditorLineChange}
         onToggleSelected={onToggleSelected}
@@ -71,6 +74,7 @@ export default function FileInspector({
         isLoading={isLoading}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
+        colorTheme={colorTheme}
         getInitialLine={getInitialLine}
         onEditorLineChange={onEditorLineChange}
       />
@@ -88,6 +92,7 @@ function DiffInspector({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  colorTheme,
   getInitialLine,
   onEditorLineChange,
   onToggleSelected,
@@ -140,6 +145,7 @@ function DiffInspector({
           path={diff.file.path}
           editorFontSize={editorFontSize}
           mouseWheelEditorZoom={mouseWheelEditorZoom}
+          colorTheme={colorTheme}
           getInitialLine={getInitialLine}
           onEditorLineChange={onEditorLineChange}
         />
@@ -157,8 +163,8 @@ function DiffInspector({
           original={diff.oldContent ?? ""}
           modified={diff.newContent ?? ""}
           language={languageForPath(diff.file.path)}
-          theme="ai-review-dark"
-          beforeMount={defineMonacoTheme}
+          theme={monacoThemeName(colorTheme)}
+          beforeMount={defineMonacoThemes}
           onMount={handleDiffMount(diff.file.path, getInitialLine, onEditorLineChange)}
           options={{
             automaticLayout: true,
@@ -198,6 +204,7 @@ function ContentInspector({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  colorTheme,
   getInitialLine,
   onEditorLineChange,
 }: {
@@ -205,6 +212,7 @@ function ContentInspector({
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
 }) {
@@ -227,6 +235,7 @@ function ContentInspector({
         path={preview.path}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
+        colorTheme={colorTheme}
         getInitialLine={getInitialLine}
         onEditorLineChange={onEditorLineChange}
       />
@@ -240,6 +249,7 @@ function ResultEditor({
   path,
   editorFontSize,
   mouseWheelEditorZoom,
+  colorTheme,
   getInitialLine,
   onEditorLineChange,
 }: {
@@ -248,6 +258,7 @@ function ResultEditor({
   path: string;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
 }) {
@@ -265,8 +276,8 @@ function ResultEditor({
       className="monaco-host"
       value={preview.content}
       language={languageForPath(path)}
-      theme="ai-review-dark"
-      beforeMount={defineMonacoTheme}
+      theme={monacoThemeName(colorTheme)}
+      beforeMount={defineMonacoThemes}
       onMount={handleEditorMount(path, getInitialLine, onEditorLineChange)}
       options={{
         automaticLayout: true,
@@ -353,35 +364,6 @@ function LoadingState({ label }: { label: string }) {
       <span>{label}</span>
     </div>
   );
-}
-
-function defineMonacoTheme(monaco: Monaco) {
-  if (monacoThemeDefined) {
-    return;
-  }
-  monaco.editor.defineTheme("ai-review-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "", foreground: "abb2bf", background: "282c34" },
-      { token: "comment", foreground: "6f7785" },
-      { token: "keyword", foreground: "c678dd" },
-      { token: "string", foreground: "98c379" },
-      { token: "number", foreground: "d19a66" },
-    ],
-    colors: {
-      "editor.background": "#282c34",
-      "editor.foreground": "#abb2bf",
-      "editor.lineHighlightBackground": "#2c313a",
-      "editorLineNumber.foreground": "#5c6370",
-      "editorLineNumber.activeForeground": "#abb2bf",
-      "diffEditor.insertedTextBackground": "#2f4a36aa",
-      "diffEditor.removedTextBackground": "#593238aa",
-      "diffEditor.insertedLineBackground": "#2f4a364f",
-      "diffEditor.removedLineBackground": "#5932384f",
-    },
-  });
-  monacoThemeDefined = true;
 }
 
 function languageForPath(path: string) {

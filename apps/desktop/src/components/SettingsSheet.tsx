@@ -5,6 +5,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -66,6 +73,27 @@ export function SettingsSheet({
                   <p>Applied immediately and saved with desktop settings.</p>
                 </div>
               </div>
+              <label className="settings-field settings-field-full">
+                <span>Theme</span>
+                <Select
+                  value={draft.theme}
+                  onValueChange={(theme) =>
+                    setDraft({
+                      ...draft,
+                      theme: theme === "light" || theme === "system" ? theme : "dark",
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="dark">Dark</SelectItem>
+                    <SelectItem value="light">Light</SelectItem>
+                    <SelectItem value="system">System</SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
               <div className="settings-grid">
                 <label className="settings-field">
                   <span>UI font size</span>

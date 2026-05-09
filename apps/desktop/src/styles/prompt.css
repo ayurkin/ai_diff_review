@@ -12,13 +12,13 @@
 
 .prompt-section h3 {
   margin: 0;
-  color: #d7dae0;
+  color: var(--text-strong);
   font-size: 13px;
   font-weight: 700;
 }
 
 .prompt-section-head span {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
@@ -39,7 +39,7 @@
   gap: 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #1f232b;
+  background: var(--surface-raised);
   padding: 10px;
 }
 
@@ -53,7 +53,7 @@
 .prompt-editor-meta {
   min-width: 0;
   margin-left: auto;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -90,9 +90,9 @@
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #1f232b;
+  background: var(--surface-raised);
   padding: 10px;
-  color: #abb2bf;
+  color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   white-space: pre-wrap;

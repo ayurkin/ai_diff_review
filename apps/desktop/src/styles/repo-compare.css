@@ -1,7 +1,7 @@
 .repo-bar,
 .compare-bar {
   border-bottom: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
 }
 
 .repo-bar {
@@ -27,8 +27,8 @@
   align-items: center;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #1f232b;
-  color: #9ba3b2;
+  background: var(--surface-raised);
+  color: var(--text-soft);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -68,7 +68,7 @@
 }
 
 .endpoint-label {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
@@ -102,10 +102,10 @@
 [data-slot="dropdown-menu-content"] {
   z-index: 1000 !important;
   border: 1px solid var(--border) !important;
-  background: #21252b !important;
+  background: var(--surface) !important;
   box-shadow:
-    0 18px 50px rgba(0, 0, 0, 0.46),
-    0 0 0 1px rgba(171, 178, 191, 0.04) !important;
+    0 18px 50px var(--shadow-color),
+    0 0 0 1px color-mix(in srgb, var(--foreground), transparent 96%) !important;
   backdrop-filter: none !important;
 }
 
@@ -134,13 +134,13 @@
 }
 
 .recent-name {
-  color: #d7dae0;
+  color: var(--text-strong);
   font-weight: 600;
   line-height: 1.2;
 }
 
 .recent-path {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   line-height: 1.2;
@@ -186,7 +186,7 @@
   gap: 6px;
   margin: -4px -4px 4px;
   border-bottom: 1px solid var(--border);
-  background: #21252b;
+  background: var(--surface);
   padding: 6px;
 }
 
@@ -198,13 +198,13 @@
 
 .dropdown-empty {
   padding: 8px 10px;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 12px;
 }
 
 .selected-marker {
   margin-left: 8px;
-  color: #61afef;
+  color: var(--primary);
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
@@ -212,12 +212,12 @@
 
 .load-more-commits {
   justify-content: center;
-  color: #61afef;
+  color: var(--primary);
 }
 
 .branch-main,
 .commit-main {
-  color: #d7dae0;
+  color: var(--text-strong);
 }
 
 .commit-main {
@@ -229,13 +229,13 @@
 .branch-meta,
 .commit-meta {
   display: block;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 
 .commit-sha {
   flex: 0 0 auto;
-  color: #8f97a6;
+  color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -250,7 +250,7 @@
 
 .option-item span:last-child,
 .resolved-revisions {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-size: 11px;
 }
 

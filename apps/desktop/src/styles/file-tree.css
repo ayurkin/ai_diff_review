@@ -14,8 +14,8 @@
   bottom: 0;
   left: var(--split-preview-left, var(--sidebar-width));
   width: 2px;
-  background: #61afef;
-  box-shadow: 0 0 0 1px rgba(97, 175, 239, 0.22);
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--focus-overlay);
   pointer-events: none;
   z-index: 5;
 }
@@ -37,8 +37,8 @@
   height: 100%;
   border: 0;
   border-right: 1px solid var(--border);
-  border-left: 1px solid rgba(62, 68, 81, 0.3);
-  background: #21252b;
+  border-left: 1px solid color-mix(in srgb, var(--border), transparent 70%);
+  background: var(--surface);
   cursor: col-resize;
   touch-action: none;
 }
@@ -46,7 +46,7 @@
 .split-handle:hover,
 .split-handle:focus-visible,
 .is-resizing-split .split-handle {
-  background: rgba(97, 175, 239, 0.22);
+  background: var(--focus-overlay);
   outline: none;
 }
 
@@ -79,8 +79,8 @@
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #1f232b;
-  color: #8f97a6;
+  background: var(--surface-raised);
+  color: var(--text-muted);
 }
 
 .search-box input {
@@ -116,7 +116,7 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
-  scrollbar-color: #6f7785 transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   scrollbar-width: thin;
 }
 
@@ -132,7 +132,7 @@
 .file-tree::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: #6f7785;
+  background: var(--scrollbar-thumb);
   background-clip: content-box;
 }
 
@@ -144,24 +144,24 @@
   display: grid;
   align-items: center;
   gap: 3px;
-  border-bottom: 1px solid rgba(62, 68, 81, 0.42);
-  color: #abb2bf;
+  border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 58%);
+  color: var(--foreground);
   cursor: default;
   user-select: none;
 }
 
 .tree-row:hover,
 .tree-row.is-active {
-  background: #2c313a;
+  background: var(--surface-hover);
 }
 
 .tree-row.is-selected {
-  color: #d7dae0;
+  color: var(--text-strong);
 }
 
 .folder-row {
   grid-template-columns: 14px 16px minmax(0, 1fr) auto;
-  color: #d7dae0;
+  color: var(--text-strong);
   font-weight: 400;
 }
 
@@ -182,7 +182,7 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: #abb2bf;
+  color: var(--foreground);
 }
 
 .tree-disclosure:focus-visible {
@@ -231,13 +231,13 @@
 }
 
 .tree-subpath {
-  color: #6f7785;
+  color: var(--text-subtle);
   font-size: 11px;
 }
 
 .tree-folder-metrics,
 .tree-token {
-  color: #8f97a6;
+  color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
 }
@@ -252,7 +252,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 2px;
-  color: #8f97a6;
+  color: var(--text-muted);
 }
 
 .status-letter {
@@ -265,7 +265,7 @@
 
 .status-added,
 .status-a {
-  color: #98c379;
+  color: var(--diff-add-fg);
 }
 
 .status-modified,
@@ -274,20 +274,20 @@
 .status-r,
 .status-copied,
 .status-c {
-  color: #61afef;
+  color: var(--primary);
 }
 
 .status-deleted,
 .status-d {
-  color: #e06c75;
+  color: var(--diff-del-fg);
 }
 
 .status-context {
-  color: #56b6c2;
+  color: var(--status-info-fg);
 }
 
 .status-stale,
 .status-unmerged,
 .status-unknown {
-  color: #e5c07b;
+  color: var(--warning);
 }
