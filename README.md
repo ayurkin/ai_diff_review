@@ -1,6 +1,6 @@
 # AI Review Helper
 
-AI Review Helper is a desktop tool for preparing focused LLM code-review prompts from Git diffs. The current primary app is a Tauri 2 desktop shell backed by shared Rust review logic, with the original VS Code extension kept in the same repository.
+AI Review Helper is a desktop tool for preparing focused LLM code-review prompts from Git diffs. The current primary app is a Tauri 2 desktop shell backed by shared Rust review logic, with the original VS Code extension kept in `apps/vscode-extension`.
 
 ## Desktop App
 
@@ -29,7 +29,7 @@ The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets
 
 ## Development Commands
 
-- `npm run compile` - compile the VS Code extension TypeScript output to `out/`.
+- `npm run compile` - compile the VS Code extension TypeScript output to `apps/vscode-extension/out/`.
 - `npm test` - run the TypeScript/Mocha extension tests.
 - `cargo test` - run Rust core, CLI, and Tauri backend tests.
 - `npm run desktop:frontend:build` - type-check and build the React/Vite desktop frontend.
@@ -50,9 +50,9 @@ The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets
 
 The VS Code extension remains available for the original in-editor flow:
 
-- `src/extension.ts` is the activation entrypoint.
-- `src/providers/` contains tree/webview providers.
-- `src/services/` contains Git and prompt logic for the extension.
+- `apps/vscode-extension/src/extension.ts` is the activation entrypoint.
+- `apps/vscode-extension/src/providers/` contains tree/webview providers.
+- `apps/vscode-extension/src/services/` contains Git and prompt logic for the extension.
 
 Manual extension testing still uses VS Code's Extension Development Host.
 
