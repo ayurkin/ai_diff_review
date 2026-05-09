@@ -1,18 +1,8 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  type DiffMode,
-  type RefInfo,
-  type RepoSnapshot,
-} from "@/api";
+import { type DiffMode, type RefInfo, type RepoSnapshot } from "@/api";
 import { AppShell } from "@/AppShell";
 import { clampSidebarWidth } from "@/lib/appState";
-import {
-  DEFAULT_SETTINGS,
-  type DesktopSettings,
-  type RepoWorkspaceState,
-  saveDesktopSettings,
-  toReviewSettings,
-} from "@/lib/settings";
+import { DEFAULT_SETTINGS, type DesktopSettings, type RepoWorkspaceState, saveDesktopSettings, toReviewSettings } from "@/lib/settings";
 import { refreshDiffState } from "@/features/compare/refreshDiffState";
 import { useCompareController } from "@/features/compare/useCompareController";
 import { useFileTreeActions } from "@/features/files/useFileTreeActions";
@@ -42,12 +32,8 @@ export default function App() {
     inspectorMode, isFileLoading, openedPath, setEditorLine, setFileDiff, setFilePreview,
     setFileViewModes, setInspectorMode, setIsFileLoading, setOpenedPath,
   } = inspector;
-  const {
-    workspaceRef,
-    setSidebarWidth,
-    handleSplitPointerDown,
-    handleSplitDoubleClick,
-  } = usePersistentSidebar(persistSidebarWidth);
+  const { workspaceRef, setSidebarWidth, handleSplitPointerDown, handleSplitDoubleClick } =
+    usePersistentSidebar(persistSidebarWidth);
 
   useFontShortcuts(setSettings);
   const resolvedTheme = useResolvedTheme(settings.theme);
@@ -116,11 +102,7 @@ export default function App() {
     fileViewModes,
     setSettings,
   });
-  const {
-    changeInspectorMode,
-    loadFileDetails,
-    openFile,
-  } = useInspectorActions({
+  const { changeInspectorMode, loadFileDetails, openFile } = useInspectorActions({
     repo,
     currentDiffKey,
     selection,
