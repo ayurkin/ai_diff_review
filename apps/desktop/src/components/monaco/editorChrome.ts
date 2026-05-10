@@ -2,14 +2,14 @@ import type { editor } from "monaco-editor";
 
 type LayoutEditor = Pick<editor.ICodeEditor, "getContainerDomNode" | "layout">;
 
-const LINE_DECORATIONS_WIDTH = 6;
+const LINE_DECORATIONS_WIDTH = 4;
 const LIGHTBULB_OFF = "off" as NonNullable<
   NonNullable<editor.IEditorOptions["lightbulb"]>["enabled"]
 >;
 
 export const normalizedEditorChromeOptions = {
   folding: false,
-  glyphMargin: true,
+  glyphMargin: false,
   lineDecorationsWidth: LINE_DECORATIONS_WIDTH,
   lineNumbersMinChars: 2,
   lightbulb: { enabled: LIGHTBULB_OFF },
@@ -20,7 +20,6 @@ export const normalizedDiffEditorChromeOptions = {
   renderIndicators: false,
   renderGutterMenu: false,
   renderMarginRevertIcon: false,
-  renderSideBySide: true,
   renderSideBySideInlineBreakpoint: 0,
   useInlineViewWhenSpaceIsLimited: false,
 } as const;
@@ -53,7 +52,7 @@ export function normalizeEditorChrome(
 
   const layout = codeEditor.getLayoutInfo();
   const needsNormalization =
-    layout.glyphMarginWidth <= 0 ||
+    layout.glyphMarginWidth > 0 ||
     layout.decorationsWidth !== LINE_DECORATIONS_WIDTH;
 
   if (needsNormalization) {

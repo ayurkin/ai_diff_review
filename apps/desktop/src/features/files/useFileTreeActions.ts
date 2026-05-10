@@ -76,6 +76,7 @@ export function useFileTreeActions({
       })),
     setVisibleSelection: (selected: boolean) =>
       setMany(visibleFiles.map((file) => file.id), selected),
+    setFilesSelection: setMany,
     toggleExpanded: (path: string) => {
       setExpandedFolders((current) => {
         const nextSet = new Set(current[activeTab]);

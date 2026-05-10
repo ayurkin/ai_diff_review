@@ -8,12 +8,19 @@ import TsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker"
 
 let configured = false;
 
+type MonacoEnvironmentHost = typeof globalThis & {
+  MonacoEnvironment?: {
+    getWorker(workerId: string, label: string): Worker;
+  };
+};
+
 export function setupMonaco() {
   if (configured) {
     return;
   }
 
-  self.MonacoEnvironment = {
+  const host = self as MonacoEnvironmentHost;
+  host.MonacoEnvironment = {
     getWorker(_workerId: string, label: string) {
       if (label === "json") {
         return new JsonWorker();

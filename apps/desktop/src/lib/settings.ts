@@ -21,9 +21,11 @@ export type DesktopSettings = {
   uiFontSize: number;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  diffLayout: DiffLayout;
 };
 
 export type AppTheme = "dark" | "light" | "system";
+export type DiffLayout = "sideBySide" | "unified";
 
 export type RepoWorkspaceState = {
   repoPath: string;
@@ -114,6 +116,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   uiFontSize: 13,
   editorFontSize: 13,
   mouseWheelEditorZoom: true,
+  diffLayout: "sideBySide",
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -201,6 +204,7 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
       typeof input?.mouseWheelEditorZoom === "boolean"
         ? input.mouseWheelEditorZoom
         : DEFAULT_SETTINGS.mouseWheelEditorZoom,
+    diffLayout: normalizeDiffLayout(input?.diffLayout),
   };
 }
 
@@ -208,6 +212,12 @@ function normalizeTheme(value: unknown): AppTheme {
   return value === "light" || value === "system" || value === "dark"
     ? value
     : DEFAULT_SETTINGS.theme;
+}
+
+function normalizeDiffLayout(value: unknown): DiffLayout {
+  return value === "unified" || value === "sideBySide"
+    ? value
+    : DEFAULT_SETTINGS.diffLayout;
 }
 
 function normalizeSelectedSnippetId(

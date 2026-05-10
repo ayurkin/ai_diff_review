@@ -1,4 +1,4 @@
-import { Clipboard, CopyPlus, Eye, RotateCcw, Trash2, WandSparkles } from "lucide-react";
+import { Clipboard, CopyPlus, Eye, RotateCcw, Trash2, WandSparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DesktopSettings, PromptSnippet } from "@/lib/settings";
 import {
@@ -69,7 +69,7 @@ export function PromptComposerSheet({
 }: PromptComposerSheetProps) {
   const [draftSettings, setDraftSettings] = useState(settings);
   const [draftPrompt, setDraftPrompt] = useState(promptDraft);
-  const [showSnippetManager, setShowSnippetManager] = useState(false);
+  const [snippetManagerOpen, setSnippetManagerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const wasOpenRef = useRef(false);
 
@@ -77,7 +77,7 @@ export function PromptComposerSheet({
     if (open && !wasOpenRef.current) {
       setDraftSettings(settings);
       setDraftPrompt(promptDraft);
-      setShowSnippetManager(false);
+      setSnippetManagerOpen(false);
     }
     wasOpenRef.current = open;
   }, [open, promptDraft, settings]);
@@ -144,7 +144,7 @@ export function PromptComposerSheet({
       selectedSnippetId: id,
       promptSnippets: [...draftSettings.promptSnippets, nextSnippet],
     });
-    setShowSnippetManager(true);
+    setSnippetManagerOpen(true);
   }
 
   function updateSelectedSnippet(patch: Partial<PromptSnippet>) {
@@ -208,34 +208,33 @@ export function PromptComposerSheet({
                 textareaRef={textareaRef}
                 onInsertSnippet={insertSnippet}
                 onPromptChange={updatePrompt}
-                onToggleSnippetManager={() =>
-                  setShowSnippetManager((current) => !current)
-                }
+                onOpenSnippetManager={() => setSnippetManagerOpen(true)}
                 onError={onError}
               />
             </section>
-
-            {showSnippetManager ? (
-              <SnippetManager
-                draftSettings={draftSettings}
-                selectedSnippet={selectedSnippet}
-                canEditSelected={Boolean(canEditSelected)}
-                onSelectSnippet={(selectedSnippetId) =>
-                  setDraftSettings({ ...draftSettings, selectedSnippetId })
-                }
-                onAddSnippetCopy={addSnippetCopy}
-                onResetBuiltIns={resetBuiltIns}
-                onUpdateSelectedSnippet={updateSelectedSnippet}
-                onDeleteSnippet={deleteSnippet}
-                onSaveSnippetSettings={() => saveSnippetSettings()}
-              />
-            ) : null}
 
             {preview ? (
               <PromptPreview preview={preview} />
             ) : null}
           </div>
         </ScrollArea>
+
+        {snippetManagerOpen ? (
+          <SnippetManagerDialog
+            draftSettings={draftSettings}
+            selectedSnippet={selectedSnippet}
+            canEditSelected={Boolean(canEditSelected)}
+            onClose={() => setSnippetManagerOpen(false)}
+            onSelectSnippet={(selectedSnippetId) =>
+              setDraftSettings({ ...draftSettings, selectedSnippetId })
+            }
+            onAddSnippetCopy={addSnippetCopy}
+            onResetBuiltIns={resetBuiltIns}
+            onUpdateSelectedSnippet={updateSelectedSnippet}
+            onDeleteSnippet={deleteSnippet}
+            onSaveSnippetSettings={() => saveSnippetSettings()}
+          />
+        ) : null}
 
         <PromptComposerFooter
           draftSettings={draftSettings}
@@ -260,7 +259,7 @@ type PromptEditorProps = {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onInsertSnippet: (snippet: PromptSnippet) => void;
   onPromptChange: (value: string) => void;
-  onToggleSnippetManager: () => void;
+  onOpenSnippetManager: () => void;
   onError: (message: string) => void;
 };
 
@@ -272,7 +271,7 @@ function PromptEditor({
   textareaRef,
   onInsertSnippet,
   onPromptChange,
-  onToggleSnippetManager,
+  onOpenSnippetManager,
   onError,
 }: PromptEditorProps) {
   return (
@@ -296,7 +295,7 @@ function PromptEditor({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button type="button" variant="ghost" size="sm" onClick={onToggleSnippetManager}>
+        <Button type="button" variant="ghost" size="sm" onClick={onOpenSnippetManager}>
           Manage snippets
         </Button>
         <span className="prompt-editor-meta">
@@ -334,6 +333,43 @@ type SnippetManagerProps = {
   onDeleteSnippet: () => void;
   onSaveSnippetSettings: () => void;
 };
+
+function SnippetManagerDialog({
+  onClose,
+  ...props
+}: SnippetManagerProps & {
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="snippet-dialog-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        className="snippet-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manage snippets"
+      >
+        <header className="snippet-dialog-header">
+          <div>
+            <h3>Manage snippets</h3>
+            <p>Create editable copies, rename snippets, or reset built-ins.</p>
+          </div>
+          <Button type="button" size="icon-xs" variant="ghost" onClick={onClose}>
+            <X size={15} />
+          </Button>
+        </header>
+        <SnippetManager {...props} />
+      </section>
+    </div>
+  );
+}
 
 function SnippetManager({
   draftSettings,

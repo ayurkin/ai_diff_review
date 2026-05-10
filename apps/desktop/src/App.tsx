@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { type DiffMode, type RefInfo, type RepoSnapshot } from "@/api";
 import { AppShell } from "@/AppShell";
-import { clampSidebarWidth } from "@/lib/appState";
+import { clampSidebarWidth, copyText } from "@/lib/appState";
 import { DEFAULT_SETTINGS, type DesktopSettings, type RepoWorkspaceState, saveDesktopSettings, toReviewSettings } from "@/lib/settings";
 import { refreshDiffState } from "@/features/compare/refreshDiffState";
 import { useCompareController } from "@/features/compare/useCompareController";
@@ -195,6 +195,26 @@ export default function App() {
     });
   }
 
+  async function handleCopyTreePaths(paths: string[], absolute: boolean) {
+    if (paths.length === 0) {
+      return;
+    }
+    const repoRoot = repo?.root.replace(/\/$/, "");
+    const text = paths
+      .map((path) => (absolute && repoRoot ? `${repoRoot}/${path}` : path))
+      .join("\n");
+    try {
+      await copyText(text);
+      showToast(
+        paths.length === 1
+          ? `Copied ${absolute ? "full" : "relative"} path`
+          : `Copied ${paths.length} paths`,
+      );
+    } catch (caught) {
+      setError(String(caught));
+    }
+  }
+
   const appShellProps = {
     activeTab, appShellStyle, baseBranch, baseCommit, baseCommitNextSkip, baseCommits, branchRefs,
     compareBranch, compareCommit, compareCommitNextSkip, compareCommits, currentDiffKey, diffFiles,
@@ -209,7 +229,18 @@ export default function App() {
     onChooseRepository: () => void handleChooseRepository(),
     onCollapseAll: fileTreeActions.collapseAll,
     onCommitChange: (side: "base" | "compare", value: string) => void compare.changeCommit(side, value),
+    onCopyTreePaths: (paths: string[], absolute: boolean) => void handleCopyTreePaths(paths, absolute),
     onCopyPrompt: (nextPromptDraft: string) => void copyPrompt(nextPromptDraft),
+    onDiffLayoutChange: (diffLayout: DesktopSettings["diffLayout"]) => {
+      setSettings((current) => {
+        if (current.diffLayout === diffLayout) {
+          return current;
+        }
+        const nextSettings = { ...current, diffLayout };
+        void saveDesktopSettings(nextSettings);
+        return nextSettings;
+      });
+    },
     onEditorLineChange: setEditorLine,
     onExpandAll: fileTreeActions.expandAll,
     onInspectorModeChange: (nextMode: Parameters<typeof changeInspectorMode>[0]) => void changeInspectorMode(nextMode),
@@ -229,6 +260,8 @@ export default function App() {
     onSearchChange: setSearch,
     onSetPromptComposerOpen: setPromptComposerOpen,
     onSetSettingsOpen: setSettingsOpen,
+    onSetFilesSelection: (ids: Parameters<typeof fileTreeActions.setFilesSelection>[0], selected: boolean) =>
+      void fileTreeActions.setFilesSelection(ids, selected),
     onSetVisibleSelection: (selected: boolean) => void fileTreeActions.setVisibleSelection(selected),
     onToggleExpanded: fileTreeActions.toggleExpanded,
     onToggleFile: (id: Parameters<typeof fileTreeActions.toggleFile>[0]) => void fileTreeActions.toggleFile(id),

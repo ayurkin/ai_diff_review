@@ -18,6 +18,7 @@ import {
 import { setupMonaco } from "@/components/monaco/setupMonaco";
 import { defineMonacoThemes, monacoThemeName } from "@/components/monaco/themes";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { DiffLayout } from "@/lib/settings";
 import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
 export type InspectorViewMode = "diff" | "result" | "content";
@@ -29,10 +30,12 @@ type FileInspectorProps = {
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
+  diffLayout: DiffLayout;
   colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
   onViewModeChange: (mode: InspectorViewMode) => void;
+  onDiffLayoutChange: (layout: DiffLayout) => void;
 };
 
 setupMonaco();
@@ -44,10 +47,12 @@ export default function FileInspector({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  diffLayout,
   colorTheme,
   getInitialLine,
   onEditorLineChange,
   onViewModeChange,
+  onDiffLayoutChange,
 }: FileInspectorProps) {
   if (isLoading && !diff && !preview) {
     return <LoadingState label="Loading file" />;
@@ -62,10 +67,12 @@ export default function FileInspector({
         isLoading={isLoading}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
+        diffLayout={diffLayout}
         colorTheme={colorTheme}
         getInitialLine={getInitialLine}
         onEditorLineChange={onEditorLineChange}
         onViewModeChange={onViewModeChange}
+        onDiffLayoutChange={onDiffLayoutChange}
       />
     );
   }
@@ -94,10 +101,12 @@ function DiffInspector({
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
+  diffLayout,
   colorTheme,
   getInitialLine,
   onEditorLineChange,
   onViewModeChange,
+  onDiffLayoutChange,
 }: FileInspectorProps & { diff: FileDiff; viewMode: "diff" | "result" }) {
   const additions = diff.file.additions ?? 0;
   const deletions = diff.file.deletions ?? 0;
@@ -130,6 +139,19 @@ function DiffInspector({
           >
             <ToggleGroupItem value="diff">Diff</ToggleGroupItem>
             <ToggleGroupItem value="result">Result</ToggleGroupItem>
+          </ToggleGroup>
+          <ToggleGroup
+            type="single"
+            value={diffLayout}
+            className="diff-layout-toggle"
+            onValueChange={(value) => {
+              if (value === "sideBySide" || value === "unified") {
+                onDiffLayoutChange(value);
+              }
+            }}
+          >
+            <ToggleGroupItem value="sideBySide">Split</ToggleGroupItem>
+            <ToggleGroupItem value="unified">Unified</ToggleGroupItem>
           </ToggleGroup>
         </div>
       </header>
@@ -179,6 +201,7 @@ function DiffInspector({
             overviewRulerLanes: 0,
             padding: { top: 0, bottom: 0 },
             readOnly: true,
+            renderSideBySide: diffLayout === "sideBySide",
             mouseWheelZoom: mouseWheelEditorZoom,
             scrollbar: {
               horizontalScrollbarSize: 8,

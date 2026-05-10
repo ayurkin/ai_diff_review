@@ -31,6 +31,8 @@ type FileSidebarProps = {
   onCollapseAll: () => void;
   onToggleFile: (id: FileId) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
+  onSetFiles: (ids: FileId[], selected: boolean) => void;
+  onCopyPaths: (paths: string[], absolute: boolean) => void;
   onToggleExpanded: (path: string) => void;
   onOpen: (file: TreeFile) => void;
 };
@@ -56,6 +58,8 @@ export function FileSidebar({
   onCollapseAll,
   onToggleFile,
   onToggleFolder,
+  onSetFiles,
+  onCopyPaths,
   onToggleExpanded,
   onOpen,
 }: FileSidebarProps) {
@@ -136,6 +140,8 @@ export function FileSidebar({
         showPathContext={Boolean(search.trim())}
         onToggleFile={onToggleFile}
         onToggleFolder={onToggleFolder}
+        onSetFiles={onSetFiles}
+        onCopyPaths={onCopyPaths}
         onToggleExpanded={onToggleExpanded}
         onOpen={onOpen}
       />

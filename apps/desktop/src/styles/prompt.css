@@ -84,6 +84,56 @@
   justify-self: end;
 }
 
+.snippet-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.34);
+}
+
+.snippet-dialog {
+  width: min(720px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 56px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  padding: 12px;
+  box-shadow: 0 18px 50px var(--shadow-color);
+}
+
+.snippet-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.snippet-dialog-header h3,
+.snippet-dialog-header p {
+  margin: 0;
+}
+
+.snippet-dialog-header h3 {
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+.snippet-dialog-header p {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.snippet-dialog .snippet-manager {
+  min-height: 0;
+  overflow: auto;
+}
+
 .prompt-preview-box {
   max-height: 260px;
   overflow: auto;

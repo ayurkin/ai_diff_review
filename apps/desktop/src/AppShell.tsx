@@ -14,7 +14,7 @@ import { PromptBar } from "@/features/prompt/PromptBar";
 import { RepositoryBar } from "@/features/repo/RepositoryBar";
 import { type TabKey, type ToastState } from "@/lib/appState";
 import { formatTokens, type TreeFile, type TreeRow } from "@/lib/fileTree";
-import type { DesktopSettings } from "@/lib/settings";
+import type { DesktopSettings, DiffLayout } from "@/lib/settings";
 import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
 type AppShellProps = {
@@ -68,8 +68,10 @@ type AppShellProps = {
   onChooseRepository: () => void;
   onCollapseAll: () => void;
   onCommitChange: (side: "base" | "compare", value: string) => void;
+  onCopyTreePaths: (paths: string[], absolute: boolean) => void;
   onCopyPrompt: (promptDraft: string) => void;
   onEditorLineChange: (path: string, line: number) => void;
+  onDiffLayoutChange: (layout: DiffLayout) => void;
   onExpandAll: () => void;
   onInspectorModeChange: (mode: InspectorViewMode) => void;
   onLoadMoreCommits: (side: "base" | "compare") => void;
@@ -89,6 +91,7 @@ type AppShellProps = {
   onSetPromptComposerOpen: (open: boolean) => void;
   onSetSettingsOpen: (open: boolean) => void;
   onSetVisibleSelection: (selected: boolean) => void;
+  onSetFilesSelection: (ids: FileId[], selected: boolean) => void;
   onToggleExpanded: (path: string) => void;
   onToggleFile: (id: FileId) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
@@ -196,6 +199,8 @@ export function AppShell(props: AppShellProps) {
           onCollapseAll={props.onCollapseAll}
           onToggleFile={props.onToggleFile}
           onToggleFolder={props.onToggleFolder}
+          onSetFiles={props.onSetFilesSelection}
+          onCopyPaths={props.onCopyTreePaths}
           onToggleExpanded={props.onToggleExpanded}
           onOpen={props.onOpenFile}
         />
@@ -215,10 +220,12 @@ export function AppShell(props: AppShellProps) {
           isLoading={isFileLoading}
           editorFontSize={settings.editorFontSize}
           mouseWheelEditorZoom={settings.mouseWheelEditorZoom}
+          diffLayout={settings.diffLayout}
           colorTheme={resolvedTheme}
           getInitialLine={props.getInitialLine}
           onEditorLineChange={props.onEditorLineChange}
           onViewModeChange={props.onInspectorModeChange}
+          onDiffLayoutChange={props.onDiffLayoutChange}
         />
       </section>
 

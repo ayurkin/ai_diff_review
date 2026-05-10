@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -21,6 +21,7 @@ pub use selection::{SelectionOp, SelectionSnapshot, SelectionState};
 pub use tokens::{estimate_tokens, estimate_tokens_by_bytes, format_tokens};
 
 const MAX_DIFF_CONTENT_BYTES: usize = 500_000;
+const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
 const GIT_CANDIDATES: [&str; 4] = [
     "/usr/bin/git",
     "/opt/homebrew/bin/git",
@@ -39,6 +40,11 @@ struct ParsedDiffFile {
 struct ObjectSizeRequest {
     rev: String,
     path: String,
+}
+
+struct LimitedOutput {
+    bytes: Vec<u8>,
+    truncated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,7 +192,8 @@ impl GitClient {
     ) -> Result<DiffSummary> {
         let resolved = self.resolve_diff_spec(spec)?;
         let mut files = self.diff_files(&resolved)?;
-        files.retain(|file| !is_ignored(&file.path, &settings.diff_ignore_patterns));
+        let ignore_matcher = IgnoreMatcher::new(&settings.diff_ignore_patterns);
+        files.retain(|file| !ignore_matcher.is_ignored(&file.path));
         Ok(DiffSummary { resolved, files })
     }
 
@@ -283,11 +290,12 @@ impl GitClient {
             "--others",
             "--exclude-standard",
         ])?;
+        let ignore_matcher = IgnoreMatcher::new(&settings.project_ignore_patterns);
         let mut files: Vec<ProjectFile> = output
             .split(|byte| *byte == 0)
             .filter(|field| !field.is_empty())
             .map(|field| String::from_utf8_lossy(field).to_string())
-            .filter(|path| !is_ignored(path, &settings.project_ignore_patterns))
+            .filter(|path| !ignore_matcher.is_ignored(path))
             .map(|path| {
                 let token_count = self.estimate_project_tokens_by_size(&path);
                 ProjectFile {
@@ -313,11 +321,12 @@ impl GitClient {
         settings: &ReviewSettings,
     ) -> Result<Vec<ProjectFile>> {
         let output = self.run_bytes(["ls-tree", "-r", "-z", "-l", rev])?;
+        let ignore_matcher = IgnoreMatcher::new(&settings.project_ignore_patterns);
         let mut files: Vec<ProjectFile> = output
             .split(|byte| *byte == 0)
             .filter(|field| !field.is_empty())
             .filter_map(|field| parse_ls_tree_record(&String::from_utf8_lossy(field)))
-            .filter(|(path, _)| !is_ignored(path, &settings.project_ignore_patterns))
+            .filter(|(path, _)| !ignore_matcher.is_ignored(path))
             .map(|(path, bytes)| {
                 let token_count = estimate_tokens_by_bytes(bytes);
                 ProjectFile {
@@ -374,7 +383,15 @@ impl GitClient {
         if file.old_path.is_some() {
             args.push(&file.path);
         }
-        self.run(args)
+        let output = self.run_limited(args, MAX_PATCH_BYTES)?;
+        let mut patch = String::from_utf8_lossy(&output.bytes).to_string();
+        if output.truncated {
+            patch.push_str(&format!(
+                "\n\n[ai-review: patch output truncated at {} bytes]\n",
+                MAX_PATCH_BYTES
+            ));
+        }
+        Ok(patch)
     }
 
     pub fn file_preview(
@@ -755,6 +772,14 @@ impl GitClient {
         Self::run_at_bytes(&self.root, args)
     }
 
+    fn run_limited<I, S>(&self, args: I, max_bytes: usize) -> Result<LimitedOutput>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        Self::run_at_bytes_limited(&self.root, args, max_bytes)
+    }
+
     fn run_at<I, S>(cwd: &Path, args: I) -> Result<String>
     where
         I: IntoIterator<Item = S>,
@@ -780,6 +805,57 @@ impl GitClient {
         }
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(ReviewError::Git(if stderr.is_empty() {
+            stdout
+        } else {
+            stderr
+        }))
+    }
+
+    fn run_at_bytes_limited<I, S>(cwd: &Path, args: I, max_bytes: usize) -> Result<LimitedOutput>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut child = Self::git_command()
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| std::io::Error::other("failed to capture git stdout"))?;
+        let mut bytes = Vec::new();
+        let mut truncated = false;
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let read = stdout.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            let remaining = max_bytes.saturating_sub(bytes.len());
+            if read > remaining {
+                bytes.extend_from_slice(&chunk[..remaining]);
+                truncated = true;
+                let _ = child.kill();
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..read]);
+        }
+        drop(stdout);
+        let output = child.wait_with_output()?;
+        if truncated {
+            return Ok(LimitedOutput { bytes, truncated });
+        }
+        if output.status.success() {
+            return Ok(LimitedOutput { bytes, truncated });
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&bytes).trim().to_string();
         Err(ReviewError::Git(if stderr.is_empty() {
             stdout
         } else {
@@ -899,44 +975,64 @@ fn status_from_code(code: char) -> FileStatus {
     }
 }
 
-fn is_ignored(path: &str, patterns: &[String]) -> bool {
-    let normalized_path = path.replace('\\', "/");
-    patterns
-        .iter()
-        .any(|pattern| pattern_matches(&normalized_path, pattern))
+struct IgnoreMatcher {
+    globset: Option<globset::GlobSet>,
+    plain_segments: Vec<String>,
 }
 
-fn pattern_matches(path: &str, raw_pattern: &str) -> bool {
-    let pattern = raw_pattern.trim().replace('\\', "/");
-    if pattern.is_empty() {
-        return false;
+impl IgnoreMatcher {
+    fn new(patterns: &[String]) -> Self {
+        let mut builder = globset::GlobSetBuilder::new();
+        let mut has_globs = false;
+        let mut plain_segments = Vec::new();
+        for raw_pattern in patterns {
+            let pattern = raw_pattern.trim().replace('\\', "/");
+            if pattern.is_empty() {
+                continue;
+            }
+            has_globs |= add_glob_pattern(&mut builder, &pattern);
+            if !pattern.contains('/') {
+                has_globs |= add_glob_pattern(&mut builder, &format!("**/{pattern}"));
+            }
+            if !contains_glob(&pattern) {
+                plain_segments.push(pattern);
+            }
+        }
+        let globset = has_globs.then(|| builder.build().ok()).flatten();
+        Self {
+            globset,
+            plain_segments,
+        }
     }
 
-    if glob_matches(path, &pattern) {
-        return true;
+    fn is_ignored(&self, path: &str) -> bool {
+        let normalized_path = path.replace('\\', "/");
+        if self
+            .globset
+            .as_ref()
+            .is_some_and(|globset| globset.is_match(&normalized_path))
+        {
+            return true;
+        }
+        let segments: Vec<&str> = normalized_path.split('/').collect();
+        self.plain_segments.iter().any(|pattern| {
+            segments.iter().any(|segment| *segment == pattern)
+                || normalized_path == *pattern
+                || normalized_path.starts_with(&format!("{pattern}/"))
+                || normalized_path.ends_with(&format!("/{pattern}"))
+        })
     }
-
-    if !pattern.contains('/') && glob_matches(path, &format!("**/{pattern}")) {
-        return true;
-    }
-
-    if !contains_glob(&pattern) {
-        let segments: Vec<&str> = path.split('/').collect();
-        return segments.iter().any(|segment| *segment == pattern)
-            || path == pattern
-            || path.starts_with(&format!("{pattern}/"))
-            || path.ends_with(&format!("/{pattern}"));
-    }
-
-    false
 }
 
-fn glob_matches(path: &str, pattern: &str) -> bool {
+fn add_glob_pattern(builder: &mut globset::GlobSetBuilder, pattern: &str) -> bool {
     globset::GlobBuilder::new(pattern)
         .literal_separator(true)
         .backslash_escape(false)
         .build()
-        .map(|glob| glob.compile_matcher().is_match(path))
+        .map(|glob| {
+            builder.add(glob);
+            true
+        })
         .unwrap_or(false)
 }
 

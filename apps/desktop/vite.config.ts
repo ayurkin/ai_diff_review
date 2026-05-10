@@ -28,4 +28,14 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          monaco: ["@monaco-editor/react", "monaco-editor"],
+          react: ["react", "react-dom"],
+        },
+      },
+    },
+  },
 });

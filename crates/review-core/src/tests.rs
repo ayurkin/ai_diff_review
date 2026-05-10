@@ -363,6 +363,36 @@ fn historical_file_diff_skips_large_blob_content() {
 }
 
 #[test]
+fn file_patch_truncates_large_git_output() {
+    let repo = RepoFixture::new();
+    fs::write(
+        repo.path().join("large-patch.txt"),
+        "left\n".repeat(450_000),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "large base"]);
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(
+        repo.path().join("large-patch.txt"),
+        "right\n".repeat(450_000),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "large feature"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+    let file = file_by_path(&summary, "large-patch.txt");
+
+    let patch = client.file_patch(&summary.resolved, file).unwrap();
+
+    assert!(patch.contains("[ai-review: patch output truncated at "));
+    assert!(patch.len() < MAX_PATCH_BYTES + 128);
+}
+
+#[test]
 fn file_diff_content_status_and_stats_match_git_endpoints() {
     let repo = RepoFixture::new();
     fs::write(repo.path().join("delete.txt"), "delete base\n").unwrap();

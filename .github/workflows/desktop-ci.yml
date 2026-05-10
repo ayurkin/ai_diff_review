@@ -38,10 +38,12 @@ jobs:
         run: cargo test --workspace
 
       - name: Build desktop frontend
-        run: npm run desktop:frontend:build
+        timeout-minutes: 10
+        run: time npm run desktop:frontend:build
 
       - name: Build desktop bundle
-        run: npm run desktop:build
+        timeout-minutes: 20
+        run: time npm run desktop:build
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4

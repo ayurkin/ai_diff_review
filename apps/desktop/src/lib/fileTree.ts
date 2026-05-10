@@ -95,7 +95,7 @@ export function buildTreeRows(
   }
 
   const rows: TreeRow[] = [];
-  appendRows(root, rows, expandedFolders, selected, staleSelected, Boolean(normalizedSearch));
+  appendRows(root, rows, expandedFolders, staleSelected, Boolean(normalizedSearch));
   return rows;
 }
 
@@ -170,7 +170,6 @@ function appendRows(
   folder: FolderNode,
   rows: TreeRow[],
   expandedFolders: Set<string>,
-  selected: Set<string>,
   staleSelected: Set<string>,
   forceExpanded: boolean,
 ) {
@@ -194,11 +193,11 @@ function appendRows(
       selectedTokenCount: child.selectedTokenCount,
       selectedTokenLabel: formatTokens(child.selectedTokenCount),
       fileIds: child.fileIds,
-      selection: selectionState(child.fileIds, selected),
+      selection: selectionStateFromCounts(child.selectedFileCount, child.fileIds.length),
       expanded,
     });
     if (expanded) {
-      appendRows(child, rows, expandedFolders, selected, staleSelected, forceExpanded);
+      appendRows(child, rows, expandedFolders, staleSelected, forceExpanded);
     }
   }
 
@@ -213,12 +212,14 @@ function appendRows(
   }
 }
 
-function selectionState(fileIds: FileId[], selected: Set<string>): FolderSelectionState {
-  const selectedCount = fileIds.filter((id) => selected.has(fileKey(id))).length;
+function selectionStateFromCounts(
+  selectedCount: number,
+  fileCount: number,
+): FolderSelectionState {
   if (selectedCount === 0) {
     return "unchecked";
   }
-  if (selectedCount === fileIds.length) {
+  if (selectedCount === fileCount) {
     return "checked";
   }
   return "indeterminate";

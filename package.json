@@ -19,5 +19,8 @@
     "desktop:frontend:build": "npm --workspace apps/desktop run build",
     "smoke:desktop": "npm run desktop:build",
     "core:test": "cargo test"
+  },
+  "devDependencies": {
+    "monaco-editor": "^0.53.0"
   }
 }
