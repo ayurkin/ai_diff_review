@@ -145,14 +145,6 @@ export type ContextBuildResult = {
   warnings: string[];
 };
 
-export type ContextSaveResult = {
-  diffFileCount: number;
-  contextFileCount: number;
-  bytes: number;
-  truncated: boolean;
-  warnings: string[];
-};
-
 export type BuildContextLimits = {
   maxPromptBytes?: number;
   previewLimitBytes?: number;
@@ -211,20 +203,6 @@ export function buildReviewContext(
 ) {
   return invoke<ContextBuildResult>("build_review_context", {
     repoId,
-    options: { instruction, templateBody, ...limits },
-  });
-}
-
-export function saveReviewContextToFile(
-  repoId: string,
-  path: string,
-  instruction: string,
-  templateBody?: string,
-  limits: BuildContextLimits = {},
-) {
-  return invoke<ContextSaveResult>("save_review_context_to_file", {
-    repoId,
-    path,
     options: { instruction, templateBody, ...limits },
   });
 }

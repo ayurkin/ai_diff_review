@@ -5,7 +5,6 @@ use review_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -53,16 +52,6 @@ struct DiffSetResult {
 #[serde(rename_all = "camelCase")]
 struct ContextBuildResult {
     prompt: String,
-    diff_file_count: usize,
-    context_file_count: usize,
-    bytes: usize,
-    truncated: bool,
-    warnings: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ContextSaveResult {
     diff_file_count: usize,
     context_file_count: usize,
     bytes: usize,
@@ -369,67 +358,6 @@ async fn build_review_context(
     })
 }
 
-#[tauri::command]
-async fn save_review_context_to_file(
-    repo_id: String,
-    options: BuildReviewContextOptions,
-    path: String,
-    state: tauri::State<'_, AppState>,
-) -> Result<ContextSaveResult, String> {
-    let (git, resolved, diff_files, context_paths) = {
-        let sessions = state.sessions.lock().map_err(lock_message)?;
-        let session = sessions
-            .get(&repo_id)
-            .ok_or_else(|| format!("repo session not found: {repo_id}"))?;
-        let summary = session
-            .diff_store
-            .summary()
-            .ok_or_else(|| "diff spec is not loaded".to_string())?;
-        let selected_paths = session.selection.selected_paths();
-        let diff_paths = session.diff_store.diff_paths();
-        let (selected_diff_paths, context_paths) =
-            split_selected_paths(selected_paths, &diff_paths);
-        let diff_files = session.diff_store.selected_diff_files(&selected_diff_paths);
-        (
-            session.git.clone(),
-            summary.resolved.clone(),
-            diff_files,
-            context_paths,
-        )
-    };
-    let diff_file_count = diff_files.len();
-    let context_file_count = context_paths.len();
-    let instruction = options.instruction;
-    let template_body = options
-        .template_body
-        .unwrap_or_else(|| review_core::default_prompt_template().to_string());
-    let prompt_options = PromptBuildOptions {
-        max_prompt_bytes: options.max_prompt_bytes,
-        preview_limit_bytes: options.preview_limit_bytes,
-    };
-    let path = PathBuf::from(path);
-    let built = spawn_git(move || {
-        let built = git.build_review_prompt_with_template_and_options(
-            &resolved,
-            &instruction,
-            &template_body,
-            &diff_files,
-            &context_paths,
-            prompt_options,
-        )?;
-        std::fs::write(path, &built.prompt)?;
-        Ok(built)
-    })
-    .await?;
-    Ok(ContextSaveResult {
-        diff_file_count,
-        context_file_count,
-        bytes: built.bytes,
-        truncated: built.truncated,
-        warnings: built.warnings,
-    })
-}
-
 fn git_for_session(state: &tauri::State<'_, AppState>, repo_id: &str) -> Result<GitClient, String> {
     let sessions = state.sessions.lock().map_err(lock_message)?;
     Ok(sessions
@@ -478,8 +406,7 @@ pub fn run() {
             load_file_preview,
             update_selection,
             selection_snapshot,
-            build_review_context,
-            save_review_context_to_file
+            build_review_context
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

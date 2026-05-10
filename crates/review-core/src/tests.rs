@@ -152,9 +152,9 @@ fn historical_diff_preview_and_tokens_ignore_worktree_content() {
         .file_preview(Some(&summary.resolved), Some(file), &file.id)
         .unwrap();
 
-    assert_eq!(file.token_count, estimate_tokens("selected token"));
-    assert_eq!(preview.content, "selected token");
-    assert_eq!(preview.token_count, estimate_tokens("selected token"));
+    assert_eq!(file.token_count, estimate_tokens("selected token\n"));
+    assert_eq!(preview.content, "selected token\n");
+    assert_eq!(preview.token_count, estimate_tokens("selected token\n"));
 }
 
 #[test]
@@ -360,6 +360,111 @@ fn historical_file_diff_skips_large_blob_content() {
 
     assert!(diff.is_too_large);
     assert!(diff.new_content.is_none());
+}
+
+#[test]
+fn file_diff_content_status_and_stats_match_git_endpoints() {
+    let repo = RepoFixture::new();
+    fs::write(repo.path().join("delete.txt"), "delete base\n").unwrap();
+    fs::write(repo.path().join("rename-old.txt"), "rename base\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "base files"]);
+    let left = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(repo.path().join("README.md"), "# Test\nmodified\n").unwrap();
+    fs::write(repo.path().join("added.txt"), "added right\n").unwrap();
+    fs::remove_file(repo.path().join("delete.txt")).unwrap();
+    fs::rename(
+        repo.path().join("rename-old.txt"),
+        repo.path().join("rename-new.txt"),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "-A"]);
+    run(repo.path(), ["commit", "-m", "change files"]);
+    let right = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+
+    fs::write(repo.path().join("README.md"), "dirty worktree\n").unwrap();
+    let client = repo.client();
+    let summary = client
+        .diff_summary(DiffSpec {
+            base: Endpoint {
+                branch: "master".to_string(),
+                commit: Some(left.clone()),
+            },
+            compare: Endpoint {
+                branch: "feature".to_string(),
+                commit: Some(right.clone()),
+            },
+            mode: DiffMode::Exact,
+            rename_detection: true,
+        })
+        .unwrap();
+
+    let modified = file_by_path(&summary, "README.md");
+    assert_eq!(modified.status, FileStatus::Modified);
+    assert_eq!(modified.additions, Some(1));
+    assert_eq!(modified.deletions, Some(0));
+    assert_eq!(
+        run(
+            repo.path(),
+            ["diff", "--name-status", &left, &right, "--", "README.md"]
+        )
+        .trim(),
+        "M\tREADME.md"
+    );
+    assert_eq!(
+        run(
+            repo.path(),
+            ["diff", "--numstat", &left, &right, "--", "README.md"]
+        )
+        .trim(),
+        "1\t0\tREADME.md"
+    );
+    let modified_diff = client.file_diff(&summary.resolved, modified).unwrap();
+    assert_eq!(
+        modified_diff.old_content.as_deref(),
+        Some(git_show(repo.path(), &left, "README.md").as_str())
+    );
+    assert_eq!(
+        modified_diff.new_content.as_deref(),
+        Some(git_show(repo.path(), &right, "README.md").as_str())
+    );
+    assert_ne!(
+        modified_diff.new_content.as_deref(),
+        Some("dirty worktree\n")
+    );
+
+    let added = file_by_path(&summary, "added.txt");
+    assert_eq!(added.status, FileStatus::Added);
+    let added_diff = client.file_diff(&summary.resolved, added).unwrap();
+    assert!(added_diff.old_content.is_none());
+    assert_eq!(
+        added_diff.new_content.as_deref(),
+        Some(git_show(repo.path(), &right, "added.txt").as_str())
+    );
+
+    let deleted = file_by_path(&summary, "delete.txt");
+    assert_eq!(deleted.status, FileStatus::Deleted);
+    let deleted_diff = client.file_diff(&summary.resolved, deleted).unwrap();
+    assert_eq!(
+        deleted_diff.old_content.as_deref(),
+        Some(git_show(repo.path(), &left, "delete.txt").as_str())
+    );
+    assert!(deleted_diff.new_content.is_none());
+
+    let renamed = file_by_path(&summary, "rename-new.txt");
+    assert_eq!(renamed.status, FileStatus::Renamed);
+    assert_eq!(renamed.old_path.as_deref(), Some("rename-old.txt"));
+    let renamed_diff = client.file_diff(&summary.resolved, renamed).unwrap();
+    assert_eq!(
+        renamed_diff.old_content.as_deref(),
+        Some(git_show(repo.path(), &left, "rename-old.txt").as_str())
+    );
+    assert_eq!(
+        renamed_diff.new_content.as_deref(),
+        Some(git_show(repo.path(), &right, "rename-new.txt").as_str())
+    );
 }
 
 #[test]
@@ -592,6 +697,18 @@ fn spec(base: &str, compare: &str, mode: DiffMode) -> DiffSpec {
         mode,
         rename_detection: true,
     }
+}
+
+fn file_by_path<'a>(summary: &'a DiffSummary, path: &str) -> &'a FileChange {
+    summary
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .unwrap_or_else(|| panic!("missing diff file {path}"))
+}
+
+fn git_show(cwd: &Path, rev: &str, path: &str) -> String {
+    run(cwd, ["show".to_string(), format!("{rev}:{path}")])
 }
 
 fn run<I, S>(cwd: &Path, args: I) -> String

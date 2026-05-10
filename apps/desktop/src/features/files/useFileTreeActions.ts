@@ -53,6 +53,7 @@ export function useFileTreeActions({
       repoId: repo.repoId,
       ids,
       selected,
+      selection,
       setSelection,
       setError,
       persistWorkspace,

@@ -72,5 +72,5 @@ Then configure Tauri signing/notarization for the macOS bundle and DMG. Keep uns
 4. Confirm the DMG exists under `target/release/bundle/dmg/`.
 5. Install the DMG on a clean Mac user profile.
 6. Open a repository from the GUI, verify Git is found, and compare two branches.
-7. Verify file selection, prompt editing, `Copy Prompt`, and `Save Prompt`.
+7. Verify file selection, prompt editing, and `Copy Prompt`.
 8. For beta releases, verify code signing and notarization before publishing.

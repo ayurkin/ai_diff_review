@@ -32,12 +32,12 @@
 }
 
 .split-handle {
-  width: 8px;
-  flex: 0 0 8px;
+  width: 4px;
+  flex: 0 0 4px;
   height: 100%;
   border: 0;
   border-right: 1px solid var(--border);
-  border-left: 1px solid color-mix(in srgb, var(--border), transparent 70%);
+  border-left: 0;
   background: var(--surface);
   cursor: col-resize;
   touch-action: none;
@@ -64,8 +64,8 @@
 .sidebar-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 5px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -74,9 +74,9 @@
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-raised);
@@ -84,7 +84,7 @@
 }
 
 .search-box input {
-  height: 26px;
+  height: 24px;
   min-width: 0;
   border: 0;
   background: transparent;
@@ -98,7 +98,7 @@
 
 .file-tabs {
   width: 100%;
-  height: 38px;
+  height: 28px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   border-radius: 0;
@@ -108,8 +108,9 @@
 }
 
 .file-tabs button {
-  height: 38px;
+  height: 28px;
   border-radius: 0;
+  font-size: 12px;
 }
 
 .file-tree {

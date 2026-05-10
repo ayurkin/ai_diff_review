@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { type FileId, type SelectionSnapshot, updateSelection } from "@/api";
-import { toggleSnapshot } from "@/lib/appState";
+import { setManySnapshot, toggleSnapshot } from "@/lib/appState";
 import type { RepoWorkspaceState } from "@/lib/settings";
 
 type PersistWorkspace = (
@@ -39,6 +39,7 @@ export async function setManySelection({
   repoId,
   ids,
   selected,
+  selection,
   setSelection,
   setError,
   persistWorkspace,
@@ -46,6 +47,7 @@ export async function setManySelection({
   repoId: string;
   ids: FileId[];
   selected: boolean;
+  selection: SelectionSnapshot;
   setSelection: Dispatch<SetStateAction<SelectionSnapshot>>;
   setError: Dispatch<SetStateAction<string>>;
   persistWorkspace: PersistWorkspace;
@@ -53,6 +55,8 @@ export async function setManySelection({
   if (ids.length === 0) {
     return;
   }
+  const optimistic = setManySnapshot(selection, ids, selected);
+  setSelection(optimistic);
   try {
     const nextSelection = await updateSelection(repoId, {
       type: "setMany",
@@ -62,6 +66,7 @@ export async function setManySelection({
     setSelection(nextSelection);
     persistWorkspace({}, nextSelection);
   } catch (caught) {
+    setSelection(selection);
     setError(String(caught));
   }
 }

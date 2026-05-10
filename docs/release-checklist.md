@@ -28,8 +28,7 @@ target/release/bundle/dmg/AI Review Helper_0.1.0_aarch64.dmg
 7. Open a project-only file in read-only content view.
 8. Select and deselect files and folders.
 9. Edit the prompt draft, then run `Copy Prompt`.
-10. Run `Save Prompt` and inspect the saved file.
-11. Reopen the app and verify recent repo and workspace restore.
+10. Reopen the app and verify recent repo and workspace restore.
 
 ## Beta Release Gate
 

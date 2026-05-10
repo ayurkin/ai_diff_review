@@ -1,4 +1,4 @@
-import { Clipboard, CopyPlus, Eye, FileDown, RotateCcw, Trash2, WandSparkles } from "lucide-react";
+import { Clipboard, CopyPlus, Eye, RotateCcw, Trash2, WandSparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DesktopSettings, PromptSnippet } from "@/lib/settings";
 import {
@@ -49,7 +49,6 @@ type PromptComposerSheetProps = {
   onSaveSettings: (settings: DesktopSettings) => void;
   onPreview: (settings: DesktopSettings, promptDraft: string) => void;
   onCopyPrompt: (promptDraft: string) => void;
-  onSavePrompt: (promptDraft: string) => void;
   onError: (message: string) => void;
 };
 
@@ -66,7 +65,6 @@ export function PromptComposerSheet({
   onSaveSettings,
   onPreview,
   onCopyPrompt,
-  onSavePrompt,
   onError,
 }: PromptComposerSheetProps) {
   const [draftSettings, setDraftSettings] = useState(settings);
@@ -195,7 +193,7 @@ export function PromptComposerSheet({
         <SheetHeader>
           <SheetTitle>Prompt</SheetTitle>
           <SheetDescription>
-            Write the review instruction. Selected files are appended when you copy or save.
+            Write the review instruction. Selected files are appended when you copy.
           </SheetDescription>
         </SheetHeader>
 
@@ -247,7 +245,6 @@ export function PromptComposerSheet({
           onClose={closeComposer}
           onSaveSnippetSettings={saveSnippetSettings}
           onPreview={onPreview}
-          onSavePrompt={onSavePrompt}
           onCopyPrompt={onCopyPrompt}
         />
       </SheetContent>
@@ -439,7 +436,6 @@ type PromptComposerFooterProps = {
   onClose: () => void;
   onSaveSnippetSettings: (settings?: DesktopSettings) => void;
   onPreview: (settings: DesktopSettings, promptDraft: string) => void;
-  onSavePrompt: (promptDraft: string) => void;
   onCopyPrompt: (promptDraft: string) => void;
 };
 
@@ -451,7 +447,6 @@ function PromptComposerFooter({
   onClose,
   onSaveSnippetSettings,
   onPreview,
-  onSavePrompt,
   onCopyPrompt,
 }: PromptComposerFooterProps) {
   const disabled = selectedCount === 0 || isBusy;
@@ -471,18 +466,6 @@ function PromptComposerFooter({
       >
         <Eye size={14} />
         Preview final prompt
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={disabled}
-        onClick={() => {
-          onSaveSnippetSettings();
-          onSavePrompt(draftPrompt);
-        }}
-      >
-        <FileDown size={14} />
-        Save Prompt
       </Button>
       <Button
         type="button"

@@ -76,7 +76,7 @@ export default function App() {
   );
   const {
     copyPrompt, handlePromptDraftChange, previewPrompt, promptComposerOpen, promptDraft,
-    promptPreview, savePrompt, savePromptComposerSettings, setPromptComposerOpen, setPromptDraft,
+    promptPreview, savePromptComposerSettings, setPromptComposerOpen, setPromptDraft,
   } = usePromptController({
     settingsLoaded,
     repo,
@@ -224,7 +224,6 @@ export default function App() {
     onPromptPreview: (nextSettings: DesktopSettings, nextPromptDraft: string) => void previewPrompt(nextSettings, nextPromptDraft),
     onRefresh: () => void compare.refreshCurrentDiff(),
     onRenameDetectionChange: (value: boolean) => void compare.changeRenameDetection(value),
-    onSavePrompt: (nextPromptDraft: string) => void savePrompt(nextPromptDraft),
     onSavePromptSettings: (nextSettings: DesktopSettings) => void savePromptComposerSettings(nextSettings),
     onSaveSettings: (nextSettings: DesktopSettings) => void handleSaveSettings(nextSettings),
     onSearchChange: setSearch,

@@ -46,7 +46,7 @@ See `docs/distribution.md` for the internal macOS DMG flow, Git requirement, and
 4. Select changed files and optional project context files.
 5. Open files on demand in the inspector. Diff files support `Diff` and `Result`; project-only files open as read-only content.
 6. Open `Prompt` to write the review instruction and optionally insert snippets.
-7. Use `Copy Prompt` for normal prompts or `Save Prompt` for larger prompts.
+7. Use `Copy Prompt` to copy the selected context and instruction.
 
 ## VS Code Extension
 

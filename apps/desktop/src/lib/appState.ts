@@ -9,9 +9,8 @@ export const DEFAULT_PROMPT_DRAFT = "Review changes.";
 export const DEFAULT_SIDEBAR_RATIO = 0.36;
 export const MIN_SIDEBAR_WIDTH = 300;
 export const MIN_DETAIL_WIDTH = 320;
-export const SPLIT_HANDLE_WIDTH = 8;
+export const SPLIT_HANDLE_WIDTH = 4;
 export const COPY_PROMPT_LIMIT_BYTES = 5 * 1024 * 1024;
-export const SAVE_PROMPT_LIMIT_BYTES = 50 * 1024 * 1024;
 
 export const EMPTY_SELECTION: SelectionSnapshot = {
   selected: [],
@@ -77,6 +76,27 @@ export function toggleSnapshot(snapshot: SelectionSnapshot, id: FileId): Selecti
   return {
     ...snapshot,
     selected: Array.from(selected.values()),
+    revision: snapshot.revision + 1,
+  };
+}
+
+export function setManySnapshot(
+  snapshot: SelectionSnapshot,
+  ids: FileId[],
+  selected: boolean,
+): SelectionSnapshot {
+  const nextSelected = new Map(snapshot.selected.map((file) => [fileKey(file), file]));
+  for (const id of ids) {
+    const key = fileKey(id);
+    if (selected) {
+      nextSelected.set(key, id);
+    } else {
+      nextSelected.delete(key);
+    }
+  }
+  return {
+    ...snapshot,
+    selected: Array.from(nextSelected.values()),
     revision: snapshot.revision + 1,
   };
 }

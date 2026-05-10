@@ -209,6 +209,14 @@ type PatternSectionProps = {
 function PatternSection({ title, description, entries, onChange }: PatternSectionProps) {
   const [newPattern, setNewPattern] = useState("");
 
+  function updateEntry(id: string, patch: Partial<PatternEntry>) {
+    onChange(
+      entries.map((entry) =>
+        entry.id === id ? { ...entry, ...patch } : entry,
+      ),
+    );
+  }
+
   function addPattern() {
     const pattern = newPattern.trim();
     if (!pattern) {
@@ -233,29 +241,17 @@ function PatternSection({ title, description, entries, onChange }: PatternSectio
         {entries.map((entry) => (
           <div className="pattern-row" key={entry.id}>
             <Checkbox
-              checked={entry.enabled}
+              checked={entry.enabled === true}
               aria-label={`Enable ${entry.pattern}`}
               onCheckedChange={(checked) =>
-                onChange(
-                  entries.map((candidate) =>
-                    candidate.id === entry.id
-                      ? { ...candidate, enabled: checked === true }
-                      : candidate,
-                  ),
-                )
+                updateEntry(entry.id, { enabled: checked === true })
               }
             />
             <Input
               className="pattern-input"
               value={entry.pattern}
               onChange={(event) =>
-                onChange(
-                  entries.map((candidate) =>
-                    candidate.id === entry.id
-                      ? { ...candidate, pattern: event.target.value }
-                      : candidate,
-                  ),
-                )
+                updateEntry(entry.id, { pattern: event.target.value })
               }
             />
             <Button

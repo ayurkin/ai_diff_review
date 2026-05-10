@@ -4,10 +4,19 @@ import Editor, {
   type OnMount,
 } from "@monaco-editor/react";
 import { FileWarning, Loader2 } from "lucide-react";
-import type { FileDiff, FileId, FilePreview } from "@/api";
+import type { FileDiff, FilePreview } from "@/api";
+import {
+  createAnimationFrameScheduler,
+  diffModelPath,
+  layoutEditor,
+  normalizeDiffEditorChrome,
+  normalizeEditorChrome,
+  normalizedDiffEditorChromeOptions,
+  normalizedEditorChromeOptions,
+  observeEditorResize,
+} from "@/components/monaco/editorChrome";
 import { setupMonaco } from "@/components/monaco/setupMonaco";
 import { defineMonacoThemes, monacoThemeName } from "@/components/monaco/themes";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
@@ -17,14 +26,12 @@ type FileInspectorProps = {
   diff: FileDiff | null;
   preview: FilePreview | null;
   viewMode: InspectorViewMode;
-  selected: boolean;
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
   colorTheme: ResolvedTheme;
   getInitialLine: (path: string) => number | undefined;
   onEditorLineChange: (path: string, line: number) => void;
-  onToggleSelected: (id: FileId) => void;
   onViewModeChange: (mode: InspectorViewMode) => void;
 };
 
@@ -34,14 +41,12 @@ export default function FileInspector({
   diff,
   preview,
   viewMode,
-  selected,
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
   colorTheme,
   getInitialLine,
   onEditorLineChange,
-  onToggleSelected,
   onViewModeChange,
 }: FileInspectorProps) {
   if (isLoading && !diff && !preview) {
@@ -54,14 +59,12 @@ export default function FileInspector({
         diff={diff}
         preview={preview}
         viewMode={viewMode === "content" ? "result" : viewMode}
-        selected={selected}
         isLoading={isLoading}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
         colorTheme={colorTheme}
         getInitialLine={getInitialLine}
         onEditorLineChange={onEditorLineChange}
-        onToggleSelected={onToggleSelected}
         onViewModeChange={onViewModeChange}
       />
     );
@@ -88,14 +91,12 @@ function DiffInspector({
   diff,
   preview,
   viewMode,
-  selected,
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
   colorTheme,
   getInitialLine,
   onEditorLineChange,
-  onToggleSelected,
   onViewModeChange,
 }: FileInspectorProps & { diff: FileDiff; viewMode: "diff" | "result" }) {
   const additions = diff.file.additions ?? 0;
@@ -105,12 +106,7 @@ function DiffInspector({
   return (
     <section className="editor-shell">
       <header className="editor-header">
-        <div className="editor-title">
-          <Checkbox
-            checked={selected}
-            aria-label={`Select ${diff.file.path}`}
-            onCheckedChange={() => onToggleSelected(diff.file.id)}
-          />
+        <div className="editor-title no-checkbox">
           <div>
             <h1>{diff.file.path}</h1>
             {diff.file.oldPath ? <p>{diff.file.oldPath}</p> : null}
@@ -162,6 +158,10 @@ function DiffInspector({
           className="monaco-host"
           original={diff.oldContent ?? ""}
           modified={diff.newContent ?? ""}
+          originalModelPath={diffModelPath(diff.file.path, "original")}
+          modifiedModelPath={diffModelPath(diff.file.path, "modified")}
+          keepCurrentOriginalModel
+          keepCurrentModifiedModel
           language={languageForPath(diff.file.path)}
           theme={monacoThemeName(colorTheme)}
           beforeMount={defineMonacoThemes}
@@ -170,28 +170,21 @@ function DiffInspector({
             automaticLayout: true,
             contextmenu: true,
             diffWordWrap: "off",
-            folding: false,
             fontFamily: "Menlo, Monaco, Consolas, monospace",
             fontSize: editorFontSize,
-            glyphMargin: false,
+            ...normalizedDiffEditorChromeOptions,
             ignoreTrimWhitespace: false,
-            lineDecorationsWidth: 0,
-            lineNumbersMinChars: 2,
             minimap: { enabled: false },
             originalEditable: false,
             overviewRulerLanes: 0,
             padding: { top: 0, bottom: 0 },
             readOnly: true,
-            renderIndicators: false,
-            renderMarginRevertIcon: false,
-            renderSideBySide: true,
             mouseWheelZoom: mouseWheelEditorZoom,
             scrollbar: {
               horizontalScrollbarSize: 8,
               verticalScrollbarSize: 8,
             },
             scrollBeyondLastLine: false,
-            useInlineViewWhenSpaceIsLimited: true,
           }}
         />
       )}
@@ -273,7 +266,7 @@ function ResultEditor({
   }
   return (
     <Editor
-      className="monaco-host"
+      className="monaco-host result-monaco-host"
       value={preview.content}
       language={languageForPath(path)}
       theme={monacoThemeName(colorTheme)}
@@ -282,13 +275,10 @@ function ResultEditor({
       options={{
         automaticLayout: true,
         contextmenu: true,
-        folding: false,
         fontFamily: "Menlo, Monaco, Consolas, monospace",
         fontSize: editorFontSize,
-        glyphMargin: false,
-        lineDecorationsWidth: 0,
+        ...normalizedEditorChromeOptions,
         lineNumbers: "on",
-        lineNumbersMinChars: 2,
         minimap: { enabled: false },
         overviewRulerLanes: 0,
         padding: { top: 0, bottom: 0 },
@@ -312,11 +302,32 @@ function handleDiffMount(
 ): DiffOnMount {
   return (editor) => {
     const modified = editor.getModifiedEditor();
+    const diffModel = editor.getModel();
+    const originalModel = diffModel?.original;
+    const modifiedModel = diffModel?.modified;
+    normalizeDiffEditorChrome(editor, { force: true });
+    const scheduleLayout = createAnimationFrameScheduler(() => {
+      layoutEditor(editor);
+    });
+    const cleanupResize = observeEditorResize(editor, () => {
+      normalizeDiffEditorChrome(editor);
+    });
     revealLine(modified, getInitialLine(path));
     const disposable = modified.onDidChangeCursorPosition((event) => {
       onEditorLineChange(path, event.position.lineNumber);
     });
-    editor.onDidDispose(() => disposable.dispose());
+    const diffDisposable = editor.onDidUpdateDiff(scheduleLayout);
+    const modelDisposable = editor.onDidChangeModel(scheduleLayout);
+    scheduleLayout();
+    editor.onDidDispose(() => {
+      disposable.dispose();
+      diffDisposable.dispose();
+      modelDisposable.dispose();
+      cleanupResize();
+      scheduleLayout.dispose();
+      originalModel?.dispose();
+      modifiedModel?.dispose();
+    });
   };
 }
 
@@ -326,11 +337,18 @@ function handleEditorMount(
   onEditorLineChange: (path: string, line: number) => void,
 ): OnMount {
   return (editor) => {
+    normalizeEditorChrome(editor, { force: true });
+    const cleanupResize = observeEditorResize(editor, () => {
+      normalizeEditorChrome(editor);
+    });
     revealLine(editor, getInitialLine(path));
     const disposable = editor.onDidChangeCursorPosition((event) => {
       onEditorLineChange(path, event.position.lineNumber);
     });
-    editor.onDidDispose(() => disposable.dispose());
+    editor.onDidDispose(() => {
+      disposable.dispose();
+      cleanupResize();
+    });
   };
 }
 

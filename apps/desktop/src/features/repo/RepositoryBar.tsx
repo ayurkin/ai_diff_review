@@ -7,11 +7,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 
 type RepositoryBarProps = {
   repo: RepoSnapshot | null;
@@ -60,20 +55,15 @@ export function RepositoryBar({
         </DropdownMenu>
         <span className="repo-chip">{repo?.root ?? "No repository"}</span>
       </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="Filters & Ignore"
-            onClick={onOpenSettings}
-          >
-            <Settings size={16} />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Filters & Ignore</TooltipContent>
-      </Tooltip>
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        aria-label="Filters & Ignore"
+        onClick={onOpenSettings}
+      >
+        <Settings size={16} />
+      </Button>
     </header>
   );
 }

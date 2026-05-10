@@ -715,7 +715,7 @@ impl GitClient {
         }
         if truncated {
             warnings.push(format!(
-                "Prompt was truncated at {} bytes. Use Save Prompt or select fewer files for a full prompt.",
+                "Prompt was truncated at {} bytes. Select fewer files or reduce context for a full prompt.",
                 limit
             ));
         }
@@ -734,7 +734,8 @@ impl GitClient {
     }
 
     fn show_file(&self, rev: &str, path: &str) -> Result<String> {
-        self.run(["show", &format!("{rev}:{path}")])
+        let output = self.run_bytes(["show", &format!("{rev}:{path}")])?;
+        Ok(String::from_utf8_lossy(&output).to_string())
     }
 
     fn run<I, S>(&self, args: I) -> Result<String>

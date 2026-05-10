@@ -1,7 +1,5 @@
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   buildReviewContext,
-  saveReviewContextToFile,
   type BuildContextLimits,
   type RepoSnapshot,
   type SelectionSnapshot,
@@ -10,7 +8,6 @@ import {
   copyText,
   COPY_PROMPT_LIMIT_BYTES,
   formatBytes,
-  SAVE_PROMPT_LIMIT_BYTES,
 } from "@/lib/appState";
 import {
   CONTEXT_TEMPLATE_BODY,
@@ -53,43 +50,13 @@ export function usePromptActions({
         return;
       }
       if (result.truncated) {
-        setError("Prompt is too large for clipboard. Use Save Prompt or select fewer files.");
+        setError("Prompt is too large for clipboard. Select fewer files or reduce context.");
         return;
       }
       await copyText(result.prompt);
       showToast(
         `Copied prompt: ${result.diffFileCount} diff files, ${result.contextFileCount} context files, ${formatBytes(result.bytes)}`,
       );
-    } catch (caught) {
-      setError(String(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function savePrompt(promptDraft: string) {
-    setBusy(true);
-    setError("");
-    try {
-      if (!repo || selection.selected.length === 0) {
-        return;
-      }
-      const path = await saveDialog({
-        title: "Save Prompt",
-        defaultPath: "ai-review-prompt.txt",
-        filters: [{ name: "Text", extensions: ["txt", "md"] }],
-      });
-      if (!path) {
-        return;
-      }
-      const result = await saveReviewContextToFile(
-        repo.repoId,
-        path,
-        promptDraft,
-        CONTEXT_TEMPLATE_BODY,
-        { maxPromptBytes: SAVE_PROMPT_LIMIT_BYTES },
-      );
-      showToast(`Saved prompt to ${path}${result.truncated ? " (truncated by safety limit)" : ""}`);
     } catch (caught) {
       setError(String(caught));
     } finally {
@@ -114,7 +81,6 @@ export function usePromptActions({
 
   return {
     copyPrompt,
-    savePrompt,
     previewPrompt,
   };
 }

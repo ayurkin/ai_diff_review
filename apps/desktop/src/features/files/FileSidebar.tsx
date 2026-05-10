@@ -74,7 +74,7 @@ export function FileSidebar({
         <div className="selection-tools">
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={() => onSetVisibleSelection(true)}
@@ -84,7 +84,7 @@ export function FileSidebar({
           </Button>
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={() => onSetVisibleSelection(false)}
@@ -94,7 +94,7 @@ export function FileSidebar({
           </Button>
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={onExpandAll}
@@ -104,7 +104,7 @@ export function FileSidebar({
           </Button>
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="ghost"
             disabled={disabled || visibleFiles.length === 0}
             onClick={onCollapseAll}

@@ -3,7 +3,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   RefObject,
 } from "react";
-import { fileKey, type CommitInfo, type DiffMode, type DiffSummary, type FileId, type FileDiff, type FilePreview, type RefInfo, type RepoSnapshot } from "@/api";
+import { type CommitInfo, type DiffMode, type DiffSummary, type FileId, type FileDiff, type FilePreview, type RefInfo, type RepoSnapshot } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { PromptComposerSheet } from "@/components/PromptComposerSheet";
 import { SettingsSheet } from "@/components/SettingsSheet";
@@ -83,7 +83,6 @@ type AppShellProps = {
   onPromptPreview: (settings: DesktopSettings, promptDraft: string) => void;
   onRefresh: () => void;
   onRenameDetectionChange: (enabled: boolean) => void;
-  onSavePrompt: (promptDraft: string) => void;
   onSavePromptSettings: (settings: DesktopSettings) => void;
   onSaveSettings: (settings: DesktopSettings) => void;
   onSearchChange: (value: string) => void;
@@ -213,26 +212,22 @@ export function AppShell(props: AppShellProps) {
           diff={fileDiff}
           preview={filePreview}
           viewMode={inspectorMode}
-          selected={Boolean(fileDiff && selectedSet.has(fileKey(fileDiff.file.id)))}
           isLoading={isFileLoading}
           editorFontSize={settings.editorFontSize}
           mouseWheelEditorZoom={settings.mouseWheelEditorZoom}
           colorTheme={resolvedTheme}
           getInitialLine={props.getInitialLine}
           onEditorLineChange={props.onEditorLineChange}
-          onToggleSelected={props.onToggleFile}
           onViewModeChange={props.onInspectorModeChange}
         />
       </section>
 
       <PromptBar
-        changedCount={summary?.files.length ?? null}
         selectedCount={selectionCount}
         selectedTokenLabel={formatTokens(selectedTokenTotal)}
         disabled={!repo}
         isBusy={isBusy}
         onOpenPrompt={props.onOpenPrompt}
-        onSavePrompt={() => props.onSavePrompt(promptDraft)}
         onCopyPrompt={() => props.onCopyPrompt(promptDraft)}
       />
 
@@ -258,7 +253,6 @@ export function AppShell(props: AppShellProps) {
         onError={props.onPromptError}
         onPreview={props.onPromptPreview}
         onCopyPrompt={props.onCopyPrompt}
-        onSavePrompt={props.onSavePrompt}
       />
     </main>
   );
