@@ -25,6 +25,11 @@ The desktop app owns the richer review workflow:
 
 Heavy Git work is implemented in Rust and exposed through Tauri commands. The React UI keeps Git content loading lazy and caches file diff/preview responses by diff key and path.
 
+The Monaco inspector has one non-obvious implementation note: the left side of
+Monaco's side-by-side diff enables its own glyph gutter internally. See
+`docs/monaco-diff-gutter.md` before changing Monaco setup, diff options, or
+editor gutter CSS.
+
 ## VS Code Extension
 
 The VS Code extension remains a separate workspace package under `apps/vscode-extension`. Its `package.json` is still the extension manifest. Root scripts delegate extension compile and tests through npm workspaces:

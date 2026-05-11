@@ -2,7 +2,9 @@ import type { editor } from "monaco-editor";
 
 type LayoutEditor = Pick<editor.ICodeEditor, "getContainerDomNode" | "layout">;
 
-const LINE_DECORATIONS_WIDTH = 4;
+const LINE_DECORATIONS_WIDTH = 6;
+const LINE_NUMBERS_MIN_CHARS = 3;
+const CHROME_SETTLE_FRAMES = 5;
 const LIGHTBULB_OFF = "off" as NonNullable<
   NonNullable<editor.IEditorOptions["lightbulb"]>["enabled"]
 >;
@@ -11,7 +13,7 @@ export const normalizedEditorChromeOptions = {
   folding: false,
   glyphMargin: false,
   lineDecorationsWidth: LINE_DECORATIONS_WIDTH,
-  lineNumbersMinChars: 2,
+  lineNumbersMinChars: LINE_NUMBERS_MIN_CHARS,
   lightbulb: { enabled: LIGHTBULB_OFF },
 } as const;
 
@@ -37,7 +39,7 @@ export function normalizeDiffEditorChrome(
       ...normalizedDiffEditorChromeOptions,
     });
   }
-  normalizeEditorChrome(diffEditor.getOriginalEditor(), options);
+  normalizeEditorChrome(diffEditor.getOriginalEditor(), { force: true });
   normalizeEditorChrome(diffEditor.getModifiedEditor(), options);
 }
 
@@ -58,6 +60,41 @@ export function normalizeEditorChrome(
   if (needsNormalization) {
     codeEditor.updateOptions(normalizedEditorChromeOptions);
   }
+}
+
+export function createDiffEditorChromeScheduler(diffEditor: editor.IDiffEditor) {
+  let frame: number | null = null;
+  let remainingFrames = 0;
+
+  const run = () => {
+    frame = null;
+    normalizeDiffEditorChrome(diffEditor, {
+      force: remainingFrames === CHROME_SETTLE_FRAMES,
+    });
+    layoutEditor(diffEditor);
+
+    remainingFrames -= 1;
+    if (remainingFrames > 0) {
+      frame = requestAnimationFrame(run);
+    }
+  };
+
+  const schedule = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+    }
+    remainingFrames = CHROME_SETTLE_FRAMES;
+    frame = requestAnimationFrame(run);
+  };
+
+  schedule.dispose = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+  };
+
+  return schedule;
 }
 
 export function observeEditorResize(

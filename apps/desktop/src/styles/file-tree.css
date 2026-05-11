@@ -156,6 +156,15 @@
   background: var(--surface-hover);
 }
 
+.tree-row.is-highlighted {
+  background: color-mix(in srgb, var(--primary), transparent 86%);
+}
+
+.tree-row.is-highlighted.is-active,
+.tree-row.is-highlighted:hover {
+  background: color-mix(in srgb, var(--primary), transparent 80%);
+}
+
 .tree-row.is-selected {
   color: var(--text-strong);
 }

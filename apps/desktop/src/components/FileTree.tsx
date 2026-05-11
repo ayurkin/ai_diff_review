@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { FileId, FileStatus } from "@/api";
 import { fileKey } from "@/api";
 import { Checkbox } from "@/components/ui/checkbox";
+import { TreeContextMenu, type TreeContextMenuState } from "@/components/FileTreeContextMenu";
 import type { FolderRow, TreeFile, TreeRow } from "@/lib/fileTree";
 
 type FileTreeProps = {
@@ -26,20 +27,6 @@ type FileTreeProps = {
   onOpen: (file: TreeFile) => void;
 };
 
-type TreeContextMenu =
-  | {
-      kind: "file";
-      x: number;
-      y: number;
-      file: TreeFile;
-    }
-  | {
-      kind: "folder";
-      x: number;
-      y: number;
-      folder: FolderRow;
-    };
-
 type FileTreeFileRow = Extract<TreeRow, { kind: "file" }>;
 type FileTreeFolderRow = Extract<TreeRow, { kind: "folder" }>;
 type TreeContextMenuTarget =
@@ -51,6 +38,10 @@ type TreeContextMenuTarget =
       kind: "folder";
       folder: FolderRow;
     };
+
+function isFileRow(row: TreeRow): row is FileTreeFileRow {
+  return row.kind === "file";
+}
 
 export function FileTree({
   rows,
@@ -66,12 +57,14 @@ export function FileTree({
   onOpen,
 }: FileTreeProps) {
   const parentRef = useRef<HTMLDivElement | null>(null);
-  const [contextMenu, setContextMenu] = useState<TreeContextMenu | null>(null);
-  const [lastRangePath, setLastRangePath] = useState<string | null>(null);
-  const visibleFileRows = useMemo(
-    () => rows.filter((row): row is FileTreeFileRow => row.kind === "file"),
-    [rows],
-  );
+  const [contextMenu, setContextMenu] = useState<TreeContextMenuState | null>(null);
+  const [rangeAnchorPath, setRangeAnchorPath] = useState<string | null>(null);
+  const [highlightedPaths, setHighlightedPaths] = useState<Set<string>>(() => new Set());
+  const visibleFileRows = useMemo(() => rows.filter(isFileRow), [rows]);
+  const highlightedFileRows = useMemo(() => visibleFileRows.filter((row) => highlightedPaths.has(row.file.path)), [
+    highlightedPaths,
+    visibleFileRows,
+  ]);
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
@@ -97,9 +90,37 @@ export function FileTree({
     };
   }, [contextMenu]);
 
+  useEffect(() => {
+    const visiblePaths = new Set(visibleFileRows.map((row) => row.file.path));
+    if (rangeAnchorPath && !visiblePaths.has(rangeAnchorPath)) {
+      setRangeAnchorPath(null);
+    }
+    setHighlightedPaths((current) => {
+      const next = new Set([...current].filter((path) => visiblePaths.has(path)));
+      return setsEqual(current, next) ? current : next;
+    });
+  }, [rangeAnchorPath, visibleFileRows]);
+
   function openContextMenu(event: MouseEvent, menu: TreeContextMenuTarget) {
     event.preventDefault();
     event.stopPropagation();
+    if (menu.kind === "file") {
+      const files =
+        highlightedPaths.has(menu.file.path) && highlightedFileRows.length > 0
+          ? highlightedFileRows.map((row) => row.file)
+          : [menu.file];
+      if (!highlightedPaths.has(menu.file.path)) {
+        setHighlightedPaths(new Set([menu.file.path]));
+        setRangeAnchorPath(menu.file.path);
+      }
+      setContextMenu({
+        kind: "files",
+        files,
+        x: event.clientX,
+        y: event.clientY,
+      });
+      return;
+    }
     setContextMenu({
       ...menu,
       x: event.clientX,
@@ -110,17 +131,30 @@ export function FileTree({
   function handleFileCheckboxClick(
     event: MouseEvent<HTMLButtonElement>,
     file: TreeFile,
-    checked: boolean,
   ) {
     event.stopPropagation();
-    const nextSelected = !checked;
-    if (event.shiftKey && lastRangePath) {
-      const ids = rangeFileIds(visibleFileRows, lastRangePath, file.path);
-      onSetFiles(ids.length ? ids : [file.id], nextSelected);
-    } else {
-      onToggleFile(file.id);
+    if (event.shiftKey && rangeAnchorPath) {
+      event.preventDefault();
+      const files = rangeFileRows(visibleFileRows, rangeAnchorPath, file.path);
+      setHighlightedPaths(new Set(files.length ? files.map((row) => row.file.path) : [file.path]));
+      return;
     }
-    setLastRangePath(file.path);
+    setHighlightedPaths(new Set([file.path]));
+    setRangeAnchorPath(file.path);
+    onToggleFile(file.id);
+  }
+
+  function handleFileOpenClick(event: MouseEvent<HTMLButtonElement>, file: TreeFile) {
+    event.stopPropagation();
+    if (event.shiftKey && rangeAnchorPath) {
+      event.preventDefault();
+      const files = rangeFileRows(visibleFileRows, rangeAnchorPath, file.path);
+      setHighlightedPaths(new Set(files.length ? files.map((row) => row.file.path) : [file.path]));
+      return;
+    }
+    setHighlightedPaths(new Set([file.path]));
+    setRangeAnchorPath(file.path);
+    onOpen(file);
   }
 
   if (rows.length === 0) {
@@ -156,10 +190,11 @@ export function FileTree({
               row={row}
               {...sharedProps}
               active={activePath === row.file.path}
+              highlighted={highlightedPaths.has(row.file.path)}
               checked={selected.has(fileKey(row.file.id))}
               showPathContext={showPathContext}
               onCheckboxClick={handleFileCheckboxClick}
-              onOpen={onOpen}
+              onOpenClick={handleFileOpenClick}
             />
           );
         })}
@@ -167,9 +202,7 @@ export function FileTree({
       {contextMenu ? (
         <TreeContextMenu
           menu={contextMenu}
-          selected={selected}
           onSetFiles={onSetFiles}
-          onToggleFile={onToggleFile}
           onCopyPaths={onCopyPaths}
           onClose={() => setContextMenu(null)}
         />
@@ -239,25 +272,26 @@ function FileTreeRow({
   rowHeight,
   y,
   active,
+  highlighted,
   checked,
   showPathContext,
   onContextMenu,
   onCheckboxClick,
-  onOpen,
+  onOpenClick,
 }: {
   row: FileTreeFileRow;
   rowHeight: number;
   y: number;
   active: boolean;
+  highlighted: boolean;
   checked: boolean;
   showPathContext: boolean;
   onContextMenu: (event: MouseEvent, menu: TreeContextMenuTarget) => void;
   onCheckboxClick: (
     event: MouseEvent<HTMLButtonElement>,
     file: TreeFile,
-    checked: boolean,
   ) => void;
-  onOpen: (file: TreeFile) => void;
+  onOpenClick: (event: MouseEvent<HTMLButtonElement>, file: TreeFile) => void;
 }) {
   const status = statusMeta(row.file.status, row.file.statusLabel, row.file.isDiffFile, row.stale);
 
@@ -265,7 +299,7 @@ function FileTreeRow({
     <div
       className={`tree-row file-row${checked ? " is-selected" : ""}${
         active ? " is-active" : ""
-      }`}
+      }${highlighted ? " is-highlighted" : ""}`}
       onContextMenu={(event) => onContextMenu(event, { kind: "file", file: row.file })}
       style={{
         transform: `translateY(${y}px)`,
@@ -277,13 +311,13 @@ function FileTreeRow({
       <Checkbox
         checked={checked}
         aria-label={`Select ${row.file.path}`}
-        onClick={(event) => onCheckboxClick(event, row.file, checked)}
+        onClick={(event) => onCheckboxClick(event, row.file)}
       />
       <button
         type="button"
         className="tree-open-target file-target"
         title={row.file.path}
-        onClick={() => onOpen(row.file)}
+        onClick={(event) => onOpenClick(event, row.file)}
       >
         <span className="tree-file-main">
           <span className="tree-name">{basename(row.file.path)}</span>
@@ -307,82 +341,7 @@ function FileTreeRow({
   );
 }
 
-function TreeContextMenu({
-  menu,
-  selected,
-  onSetFiles,
-  onToggleFile,
-  onCopyPaths,
-  onClose,
-}: {
-  menu: TreeContextMenu;
-  selected: Set<string>;
-  onSetFiles: (ids: FileId[], selected: boolean) => void;
-  onToggleFile: (id: FileId) => void;
-  onCopyPaths: (paths: string[], absolute: boolean) => void;
-  onClose: () => void;
-}) {
-  const path = menu.kind === "file" ? menu.file.path : menu.folder.path;
-  const ids = menu.kind === "file" ? [menu.file.id] : menu.folder.fileIds;
-  const isSelected =
-    menu.kind === "file" ? selected.has(fileKey(menu.file.id)) : menu.folder.selection === "checked";
-  return (
-    <div
-      className="tree-context-menu"
-      style={{ left: menu.x, top: menu.y }}
-      onClick={(event) => event.stopPropagation()}
-      onContextMenu={(event) => event.preventDefault()}
-    >
-      <button
-        type="button"
-        onClick={() => {
-          if (menu.kind === "file" && !isSelected) {
-            onToggleFile(menu.file.id);
-          } else {
-            onSetFiles(ids, true);
-          }
-          onClose();
-        }}
-      >
-        {menu.kind === "folder" ? "Select all in folder" : "Select"}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          if (menu.kind === "file" && isSelected) {
-            onToggleFile(menu.file.id);
-          } else {
-            onSetFiles(ids, false);
-          }
-          onClose();
-        }}
-      >
-        {menu.kind === "folder" ? "Deselect all in folder" : "Deselect"}
-      </button>
-      <hr />
-      <button
-        type="button"
-        onClick={() => {
-          onCopyPaths([path], false);
-          onClose();
-        }}
-      >
-        Copy relative path
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onCopyPaths([path], true);
-          onClose();
-        }}
-      >
-        Copy full path
-      </button>
-    </div>
-  );
-}
-
-function rangeFileIds(
+function rangeFileRows(
   rows: Extract<TreeRow, { kind: "file" }>[],
   startPath: string,
   endPath: string,
@@ -393,7 +352,19 @@ function rangeFileIds(
     return [];
   }
   const [from, to] = start <= end ? [start, end] : [end, start];
-  return rows.slice(from, to + 1).map((row) => row.file.id);
+  return rows.slice(from, to + 1);
+}
+
+function setsEqual(left: Set<string>, right: Set<string>) {
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function folderMetric(row: Extract<TreeRow, { kind: "folder" }>) {

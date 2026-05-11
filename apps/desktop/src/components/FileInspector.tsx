@@ -7,6 +7,7 @@ import { FileWarning, Loader2 } from "lucide-react";
 import type { FileDiff, FilePreview } from "@/api";
 import {
   createAnimationFrameScheduler,
+  createDiffEditorChromeScheduler,
   diffModelPath,
   layoutEditor,
   normalizeDiffEditorChrome,
@@ -17,7 +18,7 @@ import {
 } from "@/components/monaco/editorChrome";
 import { setupMonaco } from "@/components/monaco/setupMonaco";
 import { defineMonacoThemes, monacoThemeName } from "@/components/monaco/themes";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Button } from "@/components/ui/button";
 import type { DiffLayout } from "@/lib/settings";
 import type { ResolvedTheme } from "@/lib/useResolvedTheme";
 
@@ -128,31 +129,28 @@ function DiffInspector({
           <span className="stat-add">+{additions.toLocaleString()}</span>
           <span className="stat-del">-{deletions.toLocaleString()}</span>
           <span className="token-chip">{diff.file.tokenLabel} tok</span>
-          <ToggleGroup
-            type="single"
-            value={viewMode}
-            onValueChange={(value) => {
-              if (value === "diff" || value === "result") {
-                onViewModeChange(value);
-              }
-            }}
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="editor-meta-switch"
+            onClick={() => onViewModeChange(viewMode === "diff" ? "result" : "diff")}
           >
-            <ToggleGroupItem value="diff">Diff</ToggleGroupItem>
-            <ToggleGroupItem value="result">Result</ToggleGroupItem>
-          </ToggleGroup>
-          <ToggleGroup
-            type="single"
-            value={diffLayout}
-            className="diff-layout-toggle"
-            onValueChange={(value) => {
-              if (value === "sideBySide" || value === "unified") {
-                onDiffLayoutChange(value);
+            {viewMode === "diff" ? "Result" : "Diff"}
+          </Button>
+          {viewMode === "diff" ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="editor-meta-switch"
+              onClick={() =>
+                onDiffLayoutChange(diffLayout === "sideBySide" ? "unified" : "sideBySide")
               }
-            }}
-          >
-            <ToggleGroupItem value="sideBySide">Split</ToggleGroupItem>
-            <ToggleGroupItem value="unified">Unified</ToggleGroupItem>
-          </ToggleGroup>
+            >
+              {diffLayout === "sideBySide" ? "Unified" : "Split"}
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -332,22 +330,29 @@ function handleDiffMount(
     const scheduleLayout = createAnimationFrameScheduler(() => {
       layoutEditor(editor);
     });
+    const scheduleChrome = createDiffEditorChromeScheduler(editor);
     const cleanupResize = observeEditorResize(editor, () => {
-      normalizeDiffEditorChrome(editor);
+      scheduleChrome();
     });
     revealLine(modified, getInitialLine(path));
     const disposable = modified.onDidChangeCursorPosition((event) => {
       onEditorLineChange(path, event.position.lineNumber);
     });
-    const diffDisposable = editor.onDidUpdateDiff(scheduleLayout);
-    const modelDisposable = editor.onDidChangeModel(scheduleLayout);
+    const scheduleEditorUpdate = () => {
+      scheduleLayout();
+      scheduleChrome();
+    };
+    const diffDisposable = editor.onDidUpdateDiff(scheduleEditorUpdate);
+    const modelDisposable = editor.onDidChangeModel(scheduleEditorUpdate);
     scheduleLayout();
+    scheduleChrome();
     editor.onDidDispose(() => {
       disposable.dispose();
       diffDisposable.dispose();
       modelDisposable.dispose();
       cleanupResize();
       scheduleLayout.dispose();
+      scheduleChrome.dispose();
       originalModel?.dispose();
       modifiedModel?.dispose();
     });

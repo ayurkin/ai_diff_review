@@ -107,15 +107,8 @@
   white-space: nowrap;
 }
 
-.editor-meta [data-slot="toggle-group"] {
+.editor-meta-switch {
   flex: 0 0 auto;
-}
-
-.editor-meta .diff-layout-toggle {
-  margin-left: 2px;
-}
-
-.editor-meta [data-slot="toggle-group-item"] {
   height: 24px;
   padding-inline: 8px;
 }
