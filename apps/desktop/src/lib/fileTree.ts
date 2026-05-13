@@ -48,9 +48,12 @@ type FolderNode = {
   folders: Map<string, FolderNode>;
   files: TreeFile[];
   fileIds: FileId[];
-  selectedFileCount: number;
   tokenCount: number;
-  selectedTokenCount: number;
+};
+
+export type TreeIndex = {
+  root: FolderNode;
+  forceExpanded: boolean;
 };
 
 export function diffToTreeFile(file: FileChange): TreeFile {
@@ -84,6 +87,10 @@ export function buildTreeRows(
   search: string,
   staleSelected: Set<string>,
 ): TreeRow[] {
+  return treeRowsFromIndex(buildTreeIndex(files, search), expandedFolders, selected, staleSelected);
+}
+
+export function buildTreeIndex(files: TreeFile[], search: string): TreeIndex {
   const normalizedSearch = search.trim().toLowerCase();
   const visibleFiles = normalizedSearch
     ? files.filter((file) => file.path.toLowerCase().includes(normalizedSearch))
@@ -91,11 +98,24 @@ export function buildTreeRows(
   const root = makeFolder("", "", -1);
 
   for (const file of visibleFiles) {
-    addFile(root, file, selected);
+    addFile(root, file);
   }
 
+  sortFolder(root);
+  return {
+    root,
+    forceExpanded: Boolean(normalizedSearch),
+  };
+}
+
+export function treeRowsFromIndex(
+  index: TreeIndex,
+  expandedFolders: Set<string>,
+  selected: Set<string>,
+  staleSelected: Set<string>,
+): TreeRow[] {
   const rows: TreeRow[] = [];
-  appendRows(root, rows, expandedFolders, staleSelected, Boolean(normalizedSearch));
+  appendRows(index.root, rows, expandedFolders, selected, staleSelected, index.forceExpanded);
   return rows;
 }
 
@@ -143,9 +163,8 @@ export function formatTokens(count: number) {
   return count.toLocaleString();
 }
 
-function addFile(root: FolderNode, file: TreeFile, selected: Set<string>) {
+function addFile(root: FolderNode, file: TreeFile) {
   const parts = file.path.split("/");
-  const isSelected = selected.has(fileKey(file.id));
   let current = root;
   for (let index = 0; index < parts.length - 1; index += 1) {
     const name = parts[index];
@@ -157,29 +176,33 @@ function addFile(root: FolderNode, file: TreeFile, selected: Set<string>) {
     }
     folder.fileIds.push(file.id);
     folder.tokenCount += file.tokenCount;
-    if (isSelected) {
-      folder.selectedFileCount += 1;
-      folder.selectedTokenCount += file.tokenCount;
-    }
     current = folder;
   }
   current.files.push(file);
+}
+
+function sortFolder(folder: FolderNode) {
+  folder.files.sort((a, b) => a.path.localeCompare(b.path));
+  const sortedFolders = Array.from(folder.folders.entries()).sort(([, left], [, right]) =>
+    left.name.localeCompare(right.name),
+  );
+  folder.folders = new Map(sortedFolders);
+  for (const child of folder.folders.values()) {
+    sortFolder(child);
+  }
 }
 
 function appendRows(
   folder: FolderNode,
   rows: TreeRow[],
   expandedFolders: Set<string>,
+  selected: Set<string>,
   staleSelected: Set<string>,
   forceExpanded: boolean,
 ) {
-  const folders = Array.from(folder.folders.values()).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
-  const files = folder.files.sort((a, b) => a.path.localeCompare(b.path));
-
-  for (const child of folders) {
+  for (const child of folder.folders.values()) {
     const expanded = forceExpanded || expandedFolders.has(child.path);
+    const childSelection = folderSelectionMetrics(child, selected);
     rows.push({
       kind: "folder",
       key: `folder:${child.path}`,
@@ -187,21 +210,21 @@ function appendRows(
       name: child.name,
       depth: child.depth,
       fileCount: child.fileIds.length,
-      selectedFileCount: child.selectedFileCount,
+      selectedFileCount: childSelection.fileCount,
       tokenCount: child.tokenCount,
       tokenLabel: formatTokens(child.tokenCount),
-      selectedTokenCount: child.selectedTokenCount,
-      selectedTokenLabel: formatTokens(child.selectedTokenCount),
+      selectedTokenCount: childSelection.tokenCount,
+      selectedTokenLabel: formatTokens(childSelection.tokenCount),
       fileIds: child.fileIds,
-      selection: selectionStateFromCounts(child.selectedFileCount, child.fileIds.length),
+      selection: selectionStateFromCounts(childSelection.fileCount, child.fileIds.length),
       expanded,
     });
     if (expanded) {
-      appendRows(child, rows, expandedFolders, staleSelected, forceExpanded);
+      appendRows(child, rows, expandedFolders, selected, staleSelected, forceExpanded);
     }
   }
 
-  for (const file of files) {
+  for (const file of folder.files) {
     rows.push({
       kind: "file",
       key: fileKey(file.id),
@@ -210,6 +233,24 @@ function appendRows(
       stale: staleSelected.has(fileKey(file.id)),
     });
   }
+}
+
+function folderSelectionMetrics(folder: FolderNode, selected: Set<string>) {
+  let fileCount = 0;
+  let tokenCount = 0;
+  const directFiles = new Map(folder.files.map((file) => [fileKey(file.id), file]));
+  for (const id of folder.fileIds) {
+    if (!selected.has(fileKey(id))) {
+      continue;
+    }
+    fileCount += 1;
+    tokenCount += directFiles.get(fileKey(id))?.tokenCount ?? 0;
+  }
+  for (const child of folder.folders.values()) {
+    const childMetrics = folderSelectionMetrics(child, selected);
+    tokenCount += childMetrics.tokenCount;
+  }
+  return { fileCount, tokenCount };
 }
 
 function selectionStateFromCounts(
@@ -233,8 +274,6 @@ function makeFolder(path: string, name: string, depth: number): FolderNode {
     folders: new Map(),
     files: [],
     fileIds: [],
-    selectedFileCount: 0,
     tokenCount: 0,
-    selectedTokenCount: 0,
   };
 }

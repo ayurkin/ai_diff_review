@@ -148,15 +148,15 @@ export function SettingsSheet({
             </section>
             <Separator />
             <PatternSection
-              title="Changed files ignore"
-              description="Patterns excluded from the changed files tree."
+              title="Hide from Changed files"
+              description="Examples: package-lock.json, *.map, generated folders."
               entries={draft.diffIgnorePatterns}
               onChange={(entries) => setDraft({ ...draft, diffIgnorePatterns: entries })}
             />
             <Separator />
             <PatternSection
-              title="Project tree ignore"
-              description="Patterns hidden from the project context tree."
+              title="Hide from Project context"
+              description="Examples: node_modules, dist, build, coverage."
               entries={draft.projectIgnorePatterns}
               onChange={(entries) => setDraft({ ...draft, projectIgnorePatterns: entries })}
             />
@@ -170,7 +170,7 @@ export function SettingsSheet({
             onClick={() => setDraft(resetIgnoreDefaults(draft))}
           >
             <RotateCcw size={14} />
-            Reset defaults
+            Reset ignore defaults
           </Button>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel

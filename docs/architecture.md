@@ -20,7 +20,7 @@ The desktop app owns the richer review workflow:
 - Target/Source branch and commit comparison;
 - changed, project, and selected file trees;
 - Monaco diff/result/content inspector;
-- prompt draft, snippets, copy, and save flows;
+- prompt draft, snippets, and copy flows;
 - persisted desktop settings and workspace state.
 
 Heavy Git work is implemented in Rust and exposed through Tauri commands. The React UI keeps Git content loading lazy and caches file diff/preview responses by diff key and path.

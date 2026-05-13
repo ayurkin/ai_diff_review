@@ -119,6 +119,22 @@ fn exact_diff_uses_selected_commits_after_branch_tips_move() {
 }
 
 #[test]
+fn get_commit_reads_old_commit_outside_loaded_page() {
+    let repo = RepoFixture::new();
+    let initial = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
+    for index in 0..3 {
+        fs::write(repo.path().join("README.md"), format!("# Test {index}\n")).unwrap();
+        run(repo.path(), ["add", "."]);
+        run(repo.path(), ["commit", "-m", &format!("change {index}")]);
+    }
+
+    let commit = repo.client().get_commit(&initial).unwrap();
+
+    assert_eq!(commit.sha, initial);
+    assert_eq!(commit.subject, "initial");
+}
+
+#[test]
 fn historical_diff_preview_and_tokens_ignore_worktree_content() {
     let repo = RepoFixture::new();
     let first = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
@@ -589,6 +605,72 @@ fn prompt_template_replaces_placeholders_and_requires_changed_files() {
 }
 
 #[test]
+fn prompt_defaults_to_patch_only_for_modified_files() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(
+        repo.path().join("README.md"),
+        "# Test\nmodified result only\n",
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "modify readme"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let built = client
+        .build_review_prompt_with_template_and_options(
+            &summary.resolved,
+            "Review.",
+            "{{instructions}}\n{{changed_files}}",
+            &summary.files,
+            &[],
+            PromptBuildOptions::default(),
+        )
+        .unwrap();
+
+    assert!(built.prompt.contains("<diff_patch>"));
+    assert!(built.prompt.contains("+modified result only"));
+    assert!(!built.prompt.contains("<content_compare>"));
+}
+
+#[test]
+fn prompt_can_include_result_content_for_modified_files() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(
+        repo.path().join("README.md"),
+        "# Test\nmodified result content\n",
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "modify readme"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let built = client
+        .build_review_prompt_with_template_and_options(
+            &summary.resolved,
+            "Review.",
+            "{{instructions}}\n{{changed_files}}",
+            &summary.files,
+            &[],
+            PromptBuildOptions {
+                changed_files_content: PromptChangedFilesContent::PatchAndResult,
+                ..PromptBuildOptions::default()
+            },
+        )
+        .unwrap();
+
+    assert!(built.prompt.contains("<content_compare>"));
+    assert!(built.prompt.contains("modified result content"));
+}
+
+#[test]
 fn prompt_instructions_keep_user_text_readable() {
     let repo = RepoFixture::new();
     run(repo.path(), ["checkout", "-b", "feature"]);
@@ -636,6 +718,7 @@ fn prompt_build_respects_preview_limit_and_reports_truncation() {
             PromptBuildOptions {
                 preview_limit_bytes: Some(1200),
                 max_prompt_bytes: None,
+                ..PromptBuildOptions::default()
             },
         )
         .unwrap();

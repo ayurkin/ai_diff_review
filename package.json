@@ -17,6 +17,10 @@
     "desktop:dev": "npm --workspace apps/desktop run tauri dev",
     "desktop:build": "npm --workspace apps/desktop run tauri build",
     "desktop:frontend:build": "npm --workspace apps/desktop run build",
+    "doctor:mac": "bash scripts/macos/doctor.sh",
+    "install:mac": "bash scripts/macos/install-deps.sh",
+    "build:dmg": "bash scripts/macos/build-dmg.sh",
+    "dev:desktop": "bash scripts/macos/dev.sh",
     "smoke:desktop": "npm run desktop:build",
     "core:test": "cargo test"
   },

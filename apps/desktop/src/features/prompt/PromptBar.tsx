@@ -23,7 +23,9 @@ export function PromptBar({
   return (
     <footer className="prompt-bar">
       <div className="prompt-bar-summary">
-        <span>Context: {selectedTokenLabel} tokens</span>
+        <span>
+          {selectedCount.toLocaleString()} files selected · ~{selectedTokenLabel} source tokens
+        </span>
       </div>
       <div className="prompt-bar-actions">
         <Button type="button" variant="outline" onClick={onOpenPrompt}>

@@ -46,7 +46,6 @@ type AppShellProps = {
   projectTreeFiles: TreeFile[];
   promptComposerOpen: boolean;
   promptDraft: string;
-  promptPreview: string;
   renameDetection: boolean;
   repo: RepoSnapshot | null;
   resolvedTheme: ResolvedTheme;
@@ -69,7 +68,7 @@ type AppShellProps = {
   onCollapseAll: () => void;
   onCommitChange: (side: "base" | "compare", value: string) => void;
   onCopyTreePaths: (paths: string[], absolute: boolean) => void;
-  onCopyPrompt: (promptDraft: string) => void;
+  onCopyPrompt: (promptDraft: string, settings?: DesktopSettings) => void;
   onEditorLineChange: (path: string, line: number) => void;
   onDiffLayoutChange: (layout: DiffLayout) => void;
   onExpandAll: () => void;
@@ -82,7 +81,6 @@ type AppShellProps = {
   onOpenSettings: () => void;
   onPromptDraftChange: (value: string) => void;
   onPromptError: (message: string) => void;
-  onPromptPreview: (settings: DesktopSettings, promptDraft: string) => void;
   onRefresh: () => void;
   onRenameDetectionChange: (enabled: boolean) => void;
   onSavePromptSettings: (settings: DesktopSettings) => void;
@@ -121,7 +119,6 @@ export function AppShell(props: AppShellProps) {
     projectTreeFiles,
     promptComposerOpen,
     promptDraft,
-    promptPreview,
     renameDetection,
     repo,
     resolvedTheme,
@@ -235,7 +232,7 @@ export function AppShell(props: AppShellProps) {
         disabled={!repo}
         isBusy={isBusy}
         onOpenPrompt={props.onOpenPrompt}
-        onCopyPrompt={() => props.onCopyPrompt(promptDraft)}
+        onCopyPrompt={() => props.onCopyPrompt(promptDraft, settings)}
       />
 
       {toast ? <div className={`app-toast toast-${toast.kind}`}>{toast.message}</div> : null}
@@ -250,7 +247,6 @@ export function AppShell(props: AppShellProps) {
         open={promptComposerOpen}
         settings={settings}
         promptDraft={promptDraft}
-        preview={promptPreview}
         selectedCount={selectionCount}
         selectedTokenLabel={formatTokens(selectedTokenTotal)}
         isBusy={isBusy}
@@ -258,7 +254,6 @@ export function AppShell(props: AppShellProps) {
         onPromptDraftChange={props.onPromptDraftChange}
         onSaveSettings={props.onSavePromptSettings}
         onError={props.onPromptError}
-        onPreview={props.onPromptPreview}
         onCopyPrompt={props.onCopyPrompt}
       />
     </main>

@@ -7,15 +7,12 @@ use std::process::{Command, Stdio};
 mod error;
 mod model;
 mod prompt;
+mod prompt_builder;
 mod selection;
 mod tokens;
 
 pub use error::{Result, ReviewError};
 pub use model::*;
-use prompt::{
-    append_limited, comparison_xml, escape_xml, prompt_limit, render_prompt_template,
-    truncate_with_marker, PromptTemplateParts,
-};
 pub use prompt::{default_prompt_template, DEFAULT_MAX_PROMPT_BYTES, DEFAULT_PREVIEW_PROMPT_BYTES};
 pub use selection::{SelectionOp, SelectionSnapshot, SelectionState};
 pub use tokens::{estimate_tokens, estimate_tokens_by_bytes, format_tokens};
@@ -142,24 +139,21 @@ impl GitClient {
             "--skip",
             &skip.to_string(),
         ])?;
-        let commits: Vec<CommitInfo> = output
-            .lines()
-            .filter_map(|line| {
-                let parts: Vec<&str> = line.split('\0').collect();
-                if parts.len() < 5 {
-                    return None;
-                }
-                Some(CommitInfo {
-                    sha: parts[0].to_string(),
-                    short_sha: parts[1].to_string(),
-                    timestamp: parts[2].parse().unwrap_or_default(),
-                    author: parts[3].to_string(),
-                    subject: parts[4].to_string(),
-                })
-            })
-            .collect();
+        let commits: Vec<CommitInfo> = output.lines().filter_map(parse_commit_info).collect();
         let next_skip = (commits.len() == limit).then_some(skip + limit);
         Ok(CommitPage { commits, next_skip })
+    }
+
+    pub fn get_commit(&self, rev: &str) -> Result<CommitInfo> {
+        let output = self.run([
+            "show",
+            "-s",
+            "--format=%H%x00%h%x00%ct%x00%an%x00%s",
+            &format!("{rev}^{{commit}}"),
+        ])?;
+        parse_commit_info(&output).ok_or_else(|| {
+            ReviewError::Git(format!("revision is not a commit or cannot be read: {rev}"))
+        })
     }
 
     pub fn resolve_diff_spec(&self, spec: DiffSpec) -> Result<ResolvedDiffSpec> {
@@ -572,179 +566,6 @@ impl GitClient {
         ))
     }
 
-    pub fn build_review_prompt(
-        &self,
-        resolved: &ResolvedDiffSpec,
-        instruction: &str,
-        diff_files: &[FileChange],
-        context_paths: &[String],
-    ) -> Result<String> {
-        self.build_review_prompt_with_template(
-            resolved,
-            instruction,
-            default_prompt_template(),
-            diff_files,
-            context_paths,
-        )
-    }
-
-    pub fn build_review_prompt_with_template(
-        &self,
-        resolved: &ResolvedDiffSpec,
-        instruction: &str,
-        template_body: &str,
-        diff_files: &[FileChange],
-        context_paths: &[String],
-    ) -> Result<String> {
-        Ok(self
-            .build_review_prompt_with_template_and_options(
-                resolved,
-                instruction,
-                template_body,
-                diff_files,
-                context_paths,
-                PromptBuildOptions::default(),
-            )?
-            .prompt)
-    }
-
-    pub fn build_review_prompt_with_template_and_options(
-        &self,
-        resolved: &ResolvedDiffSpec,
-        instruction: &str,
-        template_body: &str,
-        diff_files: &[FileChange],
-        context_paths: &[String],
-        options: PromptBuildOptions,
-    ) -> Result<PromptBuildOutput> {
-        let limit = prompt_limit(&options);
-        let mut warnings = Vec::new();
-        let mut files_xml = String::new();
-        for file in diff_files {
-            if files_xml.len() >= limit {
-                warnings.push(
-                    "Changed files were truncated because the prompt reached its size limit."
-                        .to_string(),
-                );
-                break;
-            }
-            let patch = self.file_patch(resolved, file)?;
-            let content_compare = if file.status == FileStatus::Deleted {
-                None
-            } else {
-                let (content, too_large) = self.show_file_limited(&resolved.right_rev, &file.path);
-                if too_large {
-                    warnings.push(format!(
-                        "{} content was omitted because it is larger than {} bytes.",
-                        file.path, MAX_DIFF_CONTENT_BYTES
-                    ));
-                }
-                content
-            };
-            if append_limited(
-                &mut files_xml,
-                &format!(
-                    "\n<file path=\"{}\" status=\"{}\">\n<diff>\n{}\n</diff>\n{}\n</file>\n",
-                    escape_xml(&file.path),
-                    escape_xml(&file.status_label),
-                    escape_xml(&patch),
-                    content_compare
-                        .map(|content| format!(
-                            "<content_compare>\n{}\n</content_compare>",
-                            escape_xml(&content)
-                        ))
-                        .unwrap_or_default(),
-                ),
-                limit,
-                "\n<!-- changed files truncated -->\n",
-            ) {
-                warnings.push(
-                    "Changed files were truncated because the prompt reached its size limit."
-                        .to_string(),
-                );
-                break;
-            }
-        }
-
-        let mut context_xml = String::new();
-        if !context_paths.is_empty() {
-            context_xml.push_str("<supplementary_files>\n");
-            for path in context_paths {
-                if files_xml.len() + context_xml.len() >= limit {
-                    warnings.push(
-                        "Supplementary files were truncated because the prompt reached its size limit."
-                            .to_string(),
-                    );
-                    break;
-                }
-                let (content, too_large) = self.show_file_limited(&resolved.right_rev, path);
-                if too_large {
-                    warnings.push(format!(
-                        "{path} content was omitted because it is larger than {MAX_DIFF_CONTENT_BYTES} bytes."
-                    ));
-                }
-                if append_limited(
-                    &mut context_xml,
-                    &format!(
-                        "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
-                        escape_xml(path),
-                        escape_xml(&content.unwrap_or_default())
-                    ),
-                    limit.saturating_sub(files_xml.len()),
-                    "\n<!-- supplementary files truncated -->\n",
-                ) {
-                    warnings.push(
-                        "Supplementary files were truncated because the prompt reached its size limit."
-                            .to_string(),
-                    );
-                    break;
-                }
-            }
-            context_xml.push_str("</supplementary_files>");
-        }
-
-        let mut all_paths: Vec<String> = diff_files
-            .iter()
-            .map(|file| file.path.clone())
-            .chain(context_paths.iter().cloned())
-            .collect();
-        all_paths.sort();
-        all_paths.dedup();
-        let directory_structure = all_paths
-            .iter()
-            .map(|path| format!("    {path}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let mut prompt = render_prompt_template(
-            template_body,
-            &PromptTemplateParts {
-                instructions: instruction.to_string(),
-                comparison: comparison_xml(resolved),
-                directory_structure,
-                supplementary_files: context_xml,
-                changed_files: files_xml,
-            },
-        )?;
-        let mut truncated = prompt.len() > limit;
-        if truncated {
-            truncate_with_marker(&mut prompt, limit, "\n\n<!-- prompt truncated -->");
-        }
-        if truncated {
-            warnings.push(format!(
-                "Prompt was truncated at {} bytes. Select fewer files or reduce context for a full prompt.",
-                limit
-            ));
-        }
-        truncated = truncated || warnings.iter().any(|warning| warning.contains("truncated"));
-        Ok(PromptBuildOutput {
-            bytes: prompt.len(),
-            prompt,
-            truncated,
-            warnings,
-        })
-    }
-
     fn verify_commit(&self, rev: &str) -> Result<String> {
         self.run(["rev-parse", "--verify", &format!("{rev}^{{commit}}")])
             .map(|output| output.trim().to_string())
@@ -973,6 +794,20 @@ fn status_from_code(code: char) -> FileStatus {
         'U' => FileStatus::Unmerged,
         _ => FileStatus::Unknown,
     }
+}
+
+fn parse_commit_info(line: &str) -> Option<CommitInfo> {
+    let parts: Vec<&str> = line.split('\0').collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    Some(CommitInfo {
+        sha: parts[0].to_string(),
+        short_sha: parts[1].to_string(),
+        timestamp: parts[2].parse().unwrap_or_default(),
+        author: parts[3].to_string(),
+        subject: parts[4].to_string(),
+    })
 }
 
 struct IgnoreMatcher {

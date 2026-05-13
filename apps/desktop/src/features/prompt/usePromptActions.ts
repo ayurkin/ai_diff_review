@@ -11,14 +11,13 @@ import {
 } from "@/lib/appState";
 import {
   CONTEXT_TEMPLATE_BODY,
-  PROMPT_PREVIEW_CHARS,
   type DesktopSettings,
 } from "@/lib/settings";
 
 type PromptActionsOptions = {
   repo: RepoSnapshot | null;
   selection: SelectionSnapshot;
-  setPreview: (preview: string) => void;
+  settings: DesktopSettings;
   setError: (error: string) => void;
   setBusy: (busy: boolean) => void;
   showToast: (message: string, kind?: "info" | "error") => void;
@@ -27,23 +26,30 @@ type PromptActionsOptions = {
 export function usePromptActions({
   repo,
   selection,
-  setPreview,
+  settings,
   setError,
   setBusy,
   showToast,
 }: PromptActionsOptions) {
-  async function buildPrompt(promptValue: string, limits: BuildContextLimits = {}) {
+  async function buildPrompt(
+    promptValue: string,
+    promptSettings = settings,
+    limits: BuildContextLimits = {},
+  ) {
     if (!repo || selection.selected.length === 0) {
       return null;
     }
-    return buildReviewContext(repo.repoId, promptValue, CONTEXT_TEMPLATE_BODY, limits);
+    return buildReviewContext(repo.repoId, promptValue, CONTEXT_TEMPLATE_BODY, {
+      ...limits,
+      changedFilesContent: promptSettings.changedFilesContent,
+    });
   }
 
-  async function copyPrompt(promptDraft: string) {
+  async function copyPrompt(promptDraft: string, promptSettings = settings) {
     setBusy(true);
     setError("");
     try {
-      const result = await buildPrompt(promptDraft, {
+      const result = await buildPrompt(promptDraft, promptSettings, {
         maxPromptBytes: COPY_PROMPT_LIMIT_BYTES,
       });
       if (!result) {
@@ -64,23 +70,7 @@ export function usePromptActions({
     }
   }
 
-  async function previewPrompt(_nextSettings: DesktopSettings, promptDraft: string) {
-    setError("");
-    try {
-      const result = await buildPrompt(promptDraft, {
-        previewLimitBytes: PROMPT_PREVIEW_CHARS,
-      });
-      setPreview(result?.prompt ?? "");
-      if (result?.truncated) {
-        showToast("Prompt preview truncated to the first 100 KB.");
-      }
-    } catch (caught) {
-      setError(String(caught));
-    }
-  }
-
   return {
     copyPrompt,
-    previewPrompt,
   };
 }

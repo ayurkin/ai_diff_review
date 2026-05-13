@@ -2,7 +2,7 @@
 
 AI Review Helper is a desktop tool for preparing focused LLM code-review prompts from Git diffs. The current primary app is a Tauri 2 desktop shell backed by shared Rust review logic, with the original VS Code extension kept in `apps/vscode-extension`.
 
-## Desktop App
+## What Is This?
 
 The desktop app can:
 
@@ -12,25 +12,87 @@ The desktop app can:
 - show changed files, project context files, token estimates, and Monaco diff/result views;
 - keep project context reproducible against the selected Source revision;
 - manage changed-file and project-tree ignore patterns;
-- write a prompt draft, insert reusable snippets, and copy or save the generated final prompt.
+- write a prompt draft, insert reusable snippets, and copy it.
 
-## Install And Build
+## Quick Start For macOS Users
+
+For an internal/local install, build the DMG from source:
 
 ```bash
-npm install
-npm run compile
-npm test
-cargo test
-npm run desktop:frontend:build
-npm run desktop:build
+git clone <repo>
+cd ai_diff_review
+./scripts/macos/build-dmg.sh
+open target/release/bundle/dmg
 ```
 
-The repository includes `package-lock.json`, `Cargo.lock`, and Tauri icon assets under `apps/desktop/src-tauri/icons/` so a clean checkout can reproduce dependency resolution and app bundling.
+Install the generated DMG from:
+
+```text
+target/release/bundle/dmg/AI Review Helper_0.1.0_<arch>.dmg
+```
+
+If you download an unsigned DMG built by someone else, macOS may require
+`System Settings -> Privacy & Security -> Open Anyway`. Building locally from
+source is usually less noisy for internal testing.
+
+## Run In Dev Mode
+
+```bash
+npm ci
+npm run desktop:dev
+```
+
+or:
+
+```bash
+./scripts/macos/dev.sh
+```
+
+## Requirements
+
+- Git available through `/usr/bin/git`, Homebrew Git, or `PATH`.
+- Node.js 22 and npm for frontend and extension development.
+- Rust and Cargo for shared core, CLI, and Tauri builds.
+
+If Git is missing on macOS:
+
+```bash
+xcode-select --install
+```
+
+If Node.js or npm is missing, the simplest path is Homebrew:
+
+```bash
+brew install node@22
+echo 'export PATH="/opt/homebrew/opt/node@22/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+node --version
+npm --version
+```
+
+On Intel Macs, Homebrew is usually under `/usr/local`, so use
+`/usr/local/opt/node@22/bin` instead of `/opt/homebrew/opt/node@22/bin`.
+
+If Rust/Cargo is missing:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup default stable
+cargo --version
+```
+
+The repository includes `.nvmrc`, `rust-toolchain.toml`, `package-lock.json`,
+`Cargo.lock`, and Tauri icon assets under `apps/desktop/src-tauri/icons/` so a
+clean checkout can reproduce dependency resolution and app bundling.
 
 See `docs/distribution.md` for the internal macOS DMG flow, Git requirement, and signing/notarization notes. See `docs/release-checklist.md` for release smoke checks and `docs/architecture.md` for the monorepo layout.
 
 ## Development Commands
 
+- `./scripts/macos/doctor.sh` - verify local macOS build prerequisites.
+- `./scripts/macos/install-deps.sh` - verify prerequisites and install JS dependencies with `npm ci`.
+- `./scripts/macos/build-dmg.sh` - install dependencies, run checks, and build the local DMG.
 - `npm run compile` - compile the VS Code extension TypeScript output to `apps/vscode-extension/out/`.
 - `npm test` - run the TypeScript/Mocha extension tests.
 - `cargo test` - run Rust core, CLI, and Tauri backend tests.
@@ -58,8 +120,8 @@ The VS Code extension remains available for the original in-editor flow:
 
 Manual extension testing still uses VS Code's Extension Development Host.
 
-## Requirements
+## Known Limitations
 
-- Git available through `/usr/bin/git`, Homebrew Git, or `PATH`.
-- Node.js and npm for frontend and extension development.
-- Rust and Cargo for shared core, CLI, and Tauri builds.
+- Current DMGs are unsigned unless you configure Apple Developer signing and notarization.
+- Git must be installed on machines running the desktop app.
+- Very large diffs can still require reducing selected files or using patch-only prompt mode.

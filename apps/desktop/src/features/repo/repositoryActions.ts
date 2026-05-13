@@ -5,6 +5,7 @@ import {
   type DiffMode,
   type FileDiff,
   type FilePreview,
+  getCommit,
   listCommits,
   listRefs,
   openRepo,
@@ -206,15 +207,25 @@ async function applyOpenedRepository({
     listCommits(opened.repoId, nextBase),
     listCommits(opened.repoId, nextCompare),
   ]);
-  const nextBaseCommit = validCommit(workspace?.targetCommit, targetCommits.commits);
-  const nextCompareCommit = validCommit(workspace?.sourceCommit, sourceCommits.commits);
+  const restoredBase = await restorePersistedCommit(
+    opened.repoId,
+    workspace?.targetCommit,
+    targetCommits.commits,
+  );
+  const restoredCompare = await restorePersistedCommit(
+    opened.repoId,
+    workspace?.sourceCommit,
+    sourceCommits.commits,
+  );
+  const nextBaseCommit = restoredBase.value;
+  const nextCompareCommit = restoredCompare.value;
 
   setters.setBaseBranch(nextBase);
   setters.setCompareBranch(nextCompare);
   setters.setBaseCommit(nextBaseCommit);
   setters.setCompareCommit(nextCompareCommit);
-  setters.setBaseCommits(targetCommits.commits);
-  setters.setCompareCommits(sourceCommits.commits);
+  setters.setBaseCommits(restoredBase.commits);
+  setters.setCompareCommits(restoredCompare.commits);
   setters.setBaseCommitNextSkip(targetCommits.nextSkip);
   setters.setCompareCommitNextSkip(sourceCommits.nextSkip);
   setters.setMode(nextMode);
@@ -237,4 +248,21 @@ async function applyOpenedRepository({
       deferOpen: options.restoreWorkspace,
     },
   );
+}
+
+async function restorePersistedCommit(
+  repoId: string,
+  persistedSha: string | undefined,
+  commits: CommitInfo[],
+) {
+  const validLoaded = validCommit(persistedSha, commits);
+  if (!persistedSha || validLoaded) {
+    return { value: validLoaded, commits };
+  }
+  try {
+    const commit = await getCommit(repoId, persistedSha);
+    return { value: commit.sha, commits: [commit, ...commits] };
+  } catch {
+    return { value: "", commits };
+  }
 }

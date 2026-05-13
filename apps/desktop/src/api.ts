@@ -41,6 +41,8 @@ export type CommitPage = {
   nextSkip?: number;
 };
 
+export type ChangedFilesContentMode = "patchOnly" | "patchAndResult";
+
 export type Endpoint = {
   branch: string;
   commit?: string;
@@ -148,18 +150,23 @@ export type ContextBuildResult = {
 export type BuildContextLimits = {
   maxPromptBytes?: number;
   previewLimitBytes?: number;
+  changedFilesContent?: ChangedFilesContentMode;
 };
 
 export function openRepo(path: string) {
-  return invoke<RepoOpenResult>("open_repo", { path });
+  return invokeTimed<RepoOpenResult>("open_repo", { path });
 }
 
 export function listRefs(repoId: string) {
-  return invoke<RefInfo[]>("list_refs", { repoId });
+  return invokeTimed<RefInfo[]>("list_refs", { repoId });
 }
 
 export function listCommits(repoId: string, rev: string, skip?: number) {
-  return invoke<CommitPage>("list_commits", { repoId, rev, skip });
+  return invokeTimed<CommitPage>("list_commits", { repoId, rev, skip });
+}
+
+export function getCommit(repoId: string, rev: string) {
+  return invokeTimed<CommitInfo>("get_commit", { repoId, rev });
 }
 
 export function setDiffSpec(
@@ -167,7 +174,7 @@ export function setDiffSpec(
   spec: DiffSpec,
   settings?: ReviewSettings,
 ) {
-  return invoke<DiffSetResult>("set_diff_spec", { repoId, spec, settings });
+  return invokeTimed<DiffSetResult>("set_diff_spec", { repoId, spec, settings });
 }
 
 export function listProjectFiles(
@@ -176,7 +183,7 @@ export function listProjectFiles(
   limit?: number,
   settings?: ReviewSettings,
 ) {
-  return invoke<ProjectFile[]>("list_project_files", {
+  return invokeTimed<ProjectFile[]>("list_project_files", {
     repoId,
     query: { query, limit },
     settings,
@@ -184,15 +191,15 @@ export function listProjectFiles(
 }
 
 export function loadFileDiff(repoId: string, fileId: FileId) {
-  return invoke<FileDiff>("load_file_diff", { repoId, fileId });
+  return invokeTimed<FileDiff>("load_file_diff", { repoId, fileId });
 }
 
 export function loadFilePreview(repoId: string, fileId: FileId) {
-  return invoke<FilePreview>("load_file_preview", { repoId, fileId });
+  return invokeTimed<FilePreview>("load_file_preview", { repoId, fileId });
 }
 
 export function updateSelection(repoId: string, op: SelectionOp) {
-  return invoke<SelectionSnapshot>("update_selection", { repoId, op });
+  return invokeTimed<SelectionSnapshot>("update_selection", { repoId, op });
 }
 
 export function buildReviewContext(
@@ -201,7 +208,7 @@ export function buildReviewContext(
   templateBody?: string,
   limits: BuildContextLimits = {},
 ) {
-  return invoke<ContextBuildResult>("build_review_context", {
+  return invokeTimed<ContextBuildResult>("build_review_context", {
     repoId,
     options: { instruction, templateBody, ...limits },
   });
@@ -209,4 +216,14 @@ export function buildReviewContext(
 
 export function fileKey(id: FileId) {
   return `${id.repoId}\u0000${id.path}`;
+}
+
+function invokeTimed<T>(command: string, args?: Record<string, unknown>) {
+  const start = performance.now();
+  return invoke<T>(command, args).finally(() => {
+    if (import.meta.env.DEV) {
+      const elapsed = Math.round(performance.now() - start);
+      console.debug(`[ai-review] ${command} ${elapsed}ms`);
+    }
+  });
 }

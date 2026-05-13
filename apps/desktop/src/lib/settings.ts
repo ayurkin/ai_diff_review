@@ -1,5 +1,5 @@
 import { Store } from "@tauri-apps/plugin-store";
-import type { DiffMode, ReviewSettings } from "@/api";
+import type { ChangedFilesContentMode, DiffMode, ReviewSettings } from "@/api";
 
 export type PatternEntry = {
   id: string;
@@ -22,6 +22,7 @@ export type DesktopSettings = {
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
   diffLayout: DiffLayout;
+  changedFilesContent: ChangedFilesContentMode;
 };
 
 export type AppTheme = "dark" | "light" | "system";
@@ -57,7 +58,6 @@ const STORE_PATH = "ai-review-settings.json";
 const STORE_KEY = "settings";
 const LOCAL_STORAGE_KEY = "ai-review:desktop-settings";
 export const MAX_INSTRUCTION_CHARS = 20_000;
-export const PROMPT_PREVIEW_CHARS = 100_000;
 export const DEFAULT_SNIPPET_ID = "code-review";
 export const MIN_UI_FONT_SIZE = 11;
 export const MAX_UI_FONT_SIZE = 18;
@@ -117,6 +117,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   editorFontSize: 13,
   mouseWheelEditorZoom: true,
   diffLayout: "sideBySide",
+  changedFilesContent: "patchOnly",
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -205,6 +206,7 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
         ? input.mouseWheelEditorZoom
         : DEFAULT_SETTINGS.mouseWheelEditorZoom,
     diffLayout: normalizeDiffLayout(input?.diffLayout),
+    changedFilesContent: normalizeChangedFilesContent(input?.changedFilesContent),
   };
 }
 
@@ -218,6 +220,10 @@ function normalizeDiffLayout(value: unknown): DiffLayout {
   return value === "unified" || value === "sideBySide"
     ? value
     : DEFAULT_SETTINGS.diffLayout;
+}
+
+function normalizeChangedFilesContent(value: unknown): ChangedFilesContentMode {
+  return value === "patchAndResult" ? "patchAndResult" : DEFAULT_SETTINGS.changedFilesContent;
 }
 
 function normalizeSelectedSnippetId(

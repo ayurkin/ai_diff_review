@@ -1,7 +1,8 @@
 use review_core::{
-    split_selected_paths, CommitPage, DiffSpec, DiffStore, DiffSummary, FileDiff, FileId,
-    FilePreview, GitClient, ProjectFile, PromptBuildOptions, PromptBuildOutput, RepoSnapshot,
-    ReviewSettings, SelectionOp, SelectionSnapshot, SelectionState,
+    split_selected_paths, CommitInfo, CommitPage, DiffSpec, DiffStore, DiffSummary, FileDiff,
+    FileId, FilePreview, GitClient, ProjectFile, PromptBuildOptions, PromptBuildOutput,
+    PromptChangedFilesContent, RepoSnapshot, ReviewSettings, SelectionOp, SelectionSnapshot,
+    SelectionState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ struct BuildReviewContextOptions {
     template_body: Option<String>,
     max_prompt_bytes: Option<usize>,
     preview_limit_bytes: Option<usize>,
+    changed_files_content: Option<PromptChangedFilesContent>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +100,16 @@ async fn list_commits(
 }
 
 #[tauri::command]
+async fn get_commit(
+    repo_id: String,
+    rev: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<CommitInfo, String> {
+    let git = git_for_session(&state, &repo_id)?;
+    spawn_git(move || git.get_commit(&rev)).await
+}
+
+#[tauri::command]
 async fn set_diff_spec(
     repo_id: String,
     spec: DiffSpec,
@@ -132,12 +144,6 @@ async fn set_diff_spec(
         left == &summary.resolved.left_rev && right == &summary.resolved.right_rev
     });
     let selection = if same_diff {
-        if session.selection.snapshot().selected.is_empty() {
-            session.selection.apply(SelectionOp::SetMany {
-                file_ids: file_ids.clone(),
-                selected: true,
-            });
-        }
         let mut visible_ids = file_ids;
         visible_ids.extend(
             session
@@ -325,6 +331,7 @@ async fn build_review_context(
     let prompt_options = PromptBuildOptions {
         max_prompt_bytes: options.max_prompt_bytes,
         preview_limit_bytes: options.preview_limit_bytes,
+        changed_files_content: options.changed_files_content.unwrap_or_default(),
     };
     let built: PromptBuildOutput = spawn_git(move || {
         if let Some(template_body) = template_body {
@@ -399,6 +406,7 @@ pub fn run() {
             open_repo,
             list_refs,
             list_commits,
+            get_commit,
             set_diff_spec,
             list_diff_files,
             list_project_files,

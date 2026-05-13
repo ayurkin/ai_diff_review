@@ -17,6 +17,7 @@ type PromptControllerOptions = {
   repo: RepoSnapshot | null;
   currentDiffKey: string;
   selection: SelectionSnapshot;
+  settings: DesktopSettings;
   setSettings: Dispatch<SetStateAction<DesktopSettings>>;
   setError: Dispatch<SetStateAction<string>>;
   setBusy: Dispatch<SetStateAction<boolean>>;
@@ -28,13 +29,13 @@ export function usePromptController({
   repo,
   currentDiffKey,
   selection,
+  settings,
   setSettings,
   setError,
   setBusy,
   setToast,
 }: PromptControllerOptions) {
   const [promptComposerOpen, setPromptComposerOpen] = useState(false);
-  const [promptPreview, setPromptPreview] = useState("");
   const [promptDraft, setPromptDraft] = useState(DEFAULT_PROMPT_DRAFT);
 
   usePromptDraftPersistence({
@@ -48,7 +49,7 @@ export function usePromptController({
   const promptActions = usePromptActions({
     repo,
     selection,
-    setPreview: setPromptPreview,
+    settings,
     setError,
     setBusy,
     showToast: (message, kind = "info") => {
@@ -70,7 +71,6 @@ export function usePromptController({
 
   function handlePromptDraftChange(value: string) {
     setPromptDraft(value);
-    setPromptPreview("");
   }
 
   return {
@@ -78,7 +78,6 @@ export function usePromptController({
     handlePromptDraftChange,
     promptComposerOpen,
     promptDraft,
-    promptPreview,
     savePromptComposerSettings,
     setPromptComposerOpen,
     setPromptDraft,

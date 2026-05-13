@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   fileKey,
   type DiffSummary,
@@ -16,10 +16,11 @@ import {
 } from "@/lib/appState";
 import {
   buildFileMap,
-  buildTreeRows,
+  buildTreeIndex,
   diffToTreeFile,
   projectToTreeFile,
   selectedRowsFromMaps,
+  treeRowsFromIndex,
 } from "@/lib/fileTree";
 
 export function useFileTreeController({
@@ -39,6 +40,7 @@ export function useFileTreeController({
   const [selection, setSelection] = useState<SelectionSnapshot>(EMPTY_SELECTION);
   const [activeTab, setActiveTab] = useState<TabKey>("diff");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [expandedFolders, setExpandedFolders] =
     useState<Record<TabKey, Set<string>>>(EMPTY_EXPANDED);
 
@@ -74,6 +76,12 @@ export function useFileTreeController({
     () => selectedRowsFromMaps(selection.selected, allFilesByPath, staleSet),
     [allFilesByPath, selection.selected, staleSet],
   );
+  const selectedNeedsProjectMetadata = useMemo(
+    () =>
+      activeTab === "selected" &&
+      selection.selected.some((id) => !diffFileByPath.has(id.path) && !allFilesByPath.has(id.path)),
+    [activeTab, allFilesByPath, diffFileByPath, selection.selected],
+  );
   const visibleFiles = useMemo(() => {
     if (activeTab === "project") {
       return projectTreeFiles;
@@ -83,9 +91,13 @@ export function useFileTreeController({
     }
     return diffFiles;
   }, [activeTab, diffFiles, projectTreeFiles, selectedTreeFiles]);
+  const treeIndex = useMemo(
+    () => buildTreeIndex(visibleFiles, deferredSearch),
+    [deferredSearch, visibleFiles],
+  );
   const treeRows = useMemo(
-    () => buildTreeRows(visibleFiles, expandedFolders[activeTab], selectedSet, search, staleSet),
-    [activeTab, expandedFolders, search, selectedSet, staleSet, visibleFiles],
+    () => treeRowsFromIndex(treeIndex, expandedFolders[activeTab], selectedSet, staleSet),
+    [activeTab, expandedFolders, selectedSet, staleSet, treeIndex],
   );
   const selectedTokenTotal = useMemo(
     () =>
@@ -100,7 +112,7 @@ export function useFileTreeController({
     if (
       !repo ||
       !summary ||
-      activeTab !== "project" ||
+      (activeTab !== "project" && !selectedNeedsProjectMetadata) ||
       !currentDiffKey ||
       projectLoadedForKey === currentDiffKey
     ) {
@@ -118,7 +130,16 @@ export function useFileTreeController({
       })
       .catch((caught: unknown) => setError(String(caught)))
       .finally(() => setIsProjectLoading(false));
-  }, [activeTab, currentDiffKey, projectLoadedForKey, repo, reviewSettings, setError, summary]);
+  }, [
+    activeTab,
+    currentDiffKey,
+    projectLoadedForKey,
+    repo,
+    reviewSettings,
+    selectedNeedsProjectMetadata,
+    setError,
+    summary,
+  ]);
 
   function setExpandedForTab(tab: TabKey, folders: Set<string>) {
     setExpandedFolders((current) => ({ ...current, [tab]: folders }));

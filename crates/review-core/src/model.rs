@@ -161,6 +161,8 @@ pub struct FilePreview {
 pub struct PromptBuildOptions {
     pub max_prompt_bytes: Option<usize>,
     pub preview_limit_bytes: Option<usize>,
+    #[serde(default)]
+    pub changed_files_content: PromptChangedFilesContent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,6 +172,14 @@ pub struct PromptBuildOutput {
     pub bytes: usize,
     pub truncated: bool,
     pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptChangedFilesContent {
+    #[default]
+    PatchOnly,
+    PatchAndResult,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

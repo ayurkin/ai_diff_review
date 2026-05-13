@@ -75,13 +75,14 @@ export default function App() {
     [settings.uiFontSize, treeRowHeight],
   );
   const {
-    copyPrompt, handlePromptDraftChange, previewPrompt, promptComposerOpen, promptDraft,
-    promptPreview, savePromptComposerSettings, setPromptComposerOpen, setPromptDraft,
+    copyPrompt, handlePromptDraftChange, promptComposerOpen, promptDraft,
+    savePromptComposerSettings, setPromptComposerOpen, setPromptDraft,
   } = usePromptController({
     settingsLoaded,
     repo,
     currentDiffKey,
     selection,
+    settings,
     setSettings,
     setError,
     setBusy: setIsBusy,
@@ -220,7 +221,7 @@ export default function App() {
     compareBranch, compareCommit, compareCommitNextSkip, compareCommits, currentDiffKey, diffFiles,
     fileDiff, filePreview, handleSplitDoubleClick, handleSplitPointerDown, inspectorMode, isBusy,
     isFileLoading, isProjectLoading, loadingMoreCommits, mode, openedPath, projectLoadedForKey,
-    projectTreeFiles, promptComposerOpen, promptDraft, promptPreview, renameDetection, repo, search,
+    projectTreeFiles, promptComposerOpen, promptDraft, renameDetection, repo, search,
     resolvedTheme, selectedSet, selectedTokenTotal, selectionCount: selection.selected.length,
     settings, settingsOpen, summary, toast, treeRows, treeRowHeight, visibleFiles, workspaceRef,
     getInitialLine,
@@ -230,7 +231,8 @@ export default function App() {
     onCollapseAll: fileTreeActions.collapseAll,
     onCommitChange: (side: "base" | "compare", value: string) => void compare.changeCommit(side, value),
     onCopyTreePaths: (paths: string[], absolute: boolean) => void handleCopyTreePaths(paths, absolute),
-    onCopyPrompt: (nextPromptDraft: string) => void copyPrompt(nextPromptDraft),
+    onCopyPrompt: (nextPromptDraft: string, promptSettings = settings) =>
+      void copyPrompt(nextPromptDraft, promptSettings),
     onDiffLayoutChange: (diffLayout: DesktopSettings["diffLayout"]) => {
       setSettings((current) => {
         if (current.diffLayout === diffLayout) {
@@ -252,7 +254,6 @@ export default function App() {
     onOpenSettings: () => setSettingsOpen(true),
     onPromptDraftChange: handlePromptDraftChange,
     onPromptError: setError,
-    onPromptPreview: (nextSettings: DesktopSettings, nextPromptDraft: string) => void previewPrompt(nextSettings, nextPromptDraft),
     onRefresh: () => void compare.refreshCurrentDiff(),
     onRenameDetectionChange: (value: boolean) => void compare.changeRenameDetection(value),
     onSavePromptSettings: (nextSettings: DesktopSettings) => void savePromptComposerSettings(nextSettings),
