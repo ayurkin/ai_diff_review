@@ -26,7 +26,7 @@ type PromptComposerSheetProps = {
   onOpenChange: (open: boolean) => void;
   onPromptDraftChange: (value: string) => void;
   onSaveSettings: (settings: DesktopSettings) => void;
-  onCopyPrompt: (promptDraft: string, settings?: DesktopSettings) => void;
+  onCopyPrompt: (promptDraft: string) => void;
   onError: (message: string) => void;
 };
 
@@ -52,7 +52,8 @@ export function PromptComposerSheet({
   });
 
   function copyPrompt() {
-    onCopyPrompt(draft.draftPrompt, draft.saveSettings());
+    draft.saveSettings();
+    onCopyPrompt(draft.draftPrompt);
   }
 
   return (
@@ -70,25 +71,20 @@ export function PromptComposerSheet({
           onValueChange={(value) => draft.setActiveTab(value as ComposerTab)}
           className="prompt-composer-tabs"
         >
-          <TabsList variant="line" className="prompt-tabs-list">
+          <TabsList className="prompt-tabs-list">
             <TabsTrigger value="compose">Compose</TabsTrigger>
             <TabsTrigger value="snippets">Snippets</TabsTrigger>
           </TabsList>
           <ScrollArea className="prompt-composer-scroll">
             <TabsContent value="compose" className="prompt-tab-content">
               <PromptEditor
-                changedFilesContent={draft.draftSettings.changedFilesContent}
                 promptSnippets={draft.draftSettings.promptSnippets}
                 draftPrompt={draft.draftPrompt}
                 selectedCount={selectedCount}
                 selectedTokenLabel={selectedTokenLabel}
                 textareaRef={draft.textareaRef}
-                onChangedFilesContentChange={(changedFilesContent) =>
-                  draft.updateDraftSettings({ changedFilesContent })
-                }
                 onInsertSnippet={draft.insertSnippet}
                 onPromptChange={draft.updatePrompt}
-                onManageSnippets={() => draft.setActiveTab("snippets")}
                 onError={onError}
               />
             </TabsContent>
@@ -102,7 +98,6 @@ export function PromptComposerSheet({
                 }
                 onAddSnippet={draft.addSnippet}
                 onDuplicateSnippet={draft.duplicateSnippet}
-                onResetBuiltIns={draft.resetBuiltIns}
                 onUpdateSelectedSnippet={draft.updateSelectedSnippet}
                 onDeleteSnippet={draft.deleteSnippet}
                 onSaveSnippetSettings={() => draft.saveSettings()}

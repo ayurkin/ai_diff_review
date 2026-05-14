@@ -156,17 +156,6 @@ export function usePromptComposerDraft({
     });
   }
 
-  function resetBuiltIns() {
-    setDraftSettings({
-      ...draftSettings,
-      selectedSnippetId: DEFAULT_SNIPPET_ID,
-      promptSnippets: [
-        ...builtInPromptSnippets(),
-        ...draftSettings.promptSnippets.filter((snippet) => !snippet.isBuiltIn),
-      ],
-    });
-  }
-
   return {
     activeTab,
     canEditSelected,
@@ -178,7 +167,6 @@ export function usePromptComposerDraft({
     deleteSnippet,
     duplicateSnippet,
     insertSnippet,
-    resetBuiltIns,
     saveSettings,
     setActiveTab,
     setDraftSettings,

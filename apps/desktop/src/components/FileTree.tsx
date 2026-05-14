@@ -316,17 +316,13 @@ function FileTreeRow({
       <button
         type="button"
         className="tree-open-target file-target"
-        title={row.file.path}
+        title={row.file.oldPath ? `${row.file.oldPath} -> ${row.file.path}` : row.file.path}
         onClick={(event) => onOpenClick(event, row.file)}
       >
         <span className="tree-file-main">
           <span className="tree-name">{basename(row.file.path)}</span>
-          {row.file.oldPath || showPathContext ? (
-            <span className="tree-subpath">
-              {row.file.oldPath
-                ? `${basename(row.file.oldPath)} -> ${dirname(row.file.path)}`
-                : dirname(row.file.path)}
-            </span>
+          {showPathContext && !row.file.oldPath ? (
+            <span className="tree-subpath">{dirname(row.file.path)}</span>
           ) : null}
         </span>
         {status.letter ? (

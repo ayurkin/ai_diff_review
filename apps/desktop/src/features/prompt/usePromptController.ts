@@ -17,7 +17,6 @@ type PromptControllerOptions = {
   repo: RepoSnapshot | null;
   currentDiffKey: string;
   selection: SelectionSnapshot;
-  settings: DesktopSettings;
   setSettings: Dispatch<SetStateAction<DesktopSettings>>;
   setError: Dispatch<SetStateAction<string>>;
   setBusy: Dispatch<SetStateAction<boolean>>;
@@ -29,7 +28,6 @@ export function usePromptController({
   repo,
   currentDiffKey,
   selection,
-  settings,
   setSettings,
   setError,
   setBusy,
@@ -49,7 +47,6 @@ export function usePromptController({
   const promptActions = usePromptActions({
     repo,
     selection,
-    settings,
     setError,
     setBusy,
     showToast: (message, kind = "info") => {

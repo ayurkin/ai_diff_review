@@ -11,13 +11,11 @@ import {
 } from "@/lib/appState";
 import {
   CONTEXT_TEMPLATE_BODY,
-  type DesktopSettings,
 } from "@/lib/settings";
 
 type PromptActionsOptions = {
   repo: RepoSnapshot | null;
   selection: SelectionSnapshot;
-  settings: DesktopSettings;
   setError: (error: string) => void;
   setBusy: (busy: boolean) => void;
   showToast: (message: string, kind?: "info" | "error") => void;
@@ -26,14 +24,12 @@ type PromptActionsOptions = {
 export function usePromptActions({
   repo,
   selection,
-  settings,
   setError,
   setBusy,
   showToast,
 }: PromptActionsOptions) {
   async function buildPrompt(
     promptValue: string,
-    promptSettings = settings,
     limits: BuildContextLimits = {},
   ) {
     if (!repo || selection.selected.length === 0) {
@@ -41,15 +37,15 @@ export function usePromptActions({
     }
     return buildReviewContext(repo.repoId, promptValue, CONTEXT_TEMPLATE_BODY, {
       ...limits,
-      changedFilesContent: promptSettings.changedFilesContent,
+      changedFilesContent: "patchAndResult",
     });
   }
 
-  async function copyPrompt(promptDraft: string, promptSettings = settings) {
+  async function copyPrompt(promptDraft: string) {
     setBusy(true);
     setError("");
     try {
-      const result = await buildPrompt(promptDraft, promptSettings, {
+      const result = await buildPrompt(promptDraft, {
         maxPromptBytes: COPY_PROMPT_LIMIT_BYTES,
       });
       if (!result) {

@@ -117,7 +117,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   editorFontSize: 13,
   mouseWheelEditorZoom: true,
   diffLayout: "sideBySide",
-  changedFilesContent: "patchOnly",
+  changedFilesContent: "patchAndResult",
 };
 
 let storePromise: Promise<Store> | null = null;
@@ -206,7 +206,7 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
         ? input.mouseWheelEditorZoom
         : DEFAULT_SETTINGS.mouseWheelEditorZoom,
     diffLayout: normalizeDiffLayout(input?.diffLayout),
-    changedFilesContent: normalizeChangedFilesContent(input?.changedFilesContent),
+    changedFilesContent: normalizeChangedFilesContent(),
   };
 }
 
@@ -222,8 +222,8 @@ function normalizeDiffLayout(value: unknown): DiffLayout {
     : DEFAULT_SETTINGS.diffLayout;
 }
 
-function normalizeChangedFilesContent(value: unknown): ChangedFilesContentMode {
-  return value === "patchAndResult" ? "patchAndResult" : DEFAULT_SETTINGS.changedFilesContent;
+function normalizeChangedFilesContent(): ChangedFilesContentMode {
+  return DEFAULT_SETTINGS.changedFilesContent;
 }
 
 function normalizeSelectedSnippetId(

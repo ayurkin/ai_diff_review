@@ -82,7 +82,6 @@ export default function App() {
     repo,
     currentDiffKey,
     selection,
-    settings,
     setSettings,
     setError,
     setBusy: setIsBusy,
@@ -231,8 +230,7 @@ export default function App() {
     onCollapseAll: fileTreeActions.collapseAll,
     onCommitChange: (side: "base" | "compare", value: string) => void compare.changeCommit(side, value),
     onCopyTreePaths: (paths: string[], absolute: boolean) => void handleCopyTreePaths(paths, absolute),
-    onCopyPrompt: (nextPromptDraft: string, promptSettings = settings) =>
-      void copyPrompt(nextPromptDraft, promptSettings),
+    onCopyPrompt: (nextPromptDraft: string) => void copyPrompt(nextPromptDraft),
     onDiffLayoutChange: (diffLayout: DesktopSettings["diffLayout"]) => {
       setSettings((current) => {
         if (current.diffLayout === diffLayout) {

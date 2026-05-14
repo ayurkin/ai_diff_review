@@ -1,4 +1,4 @@
-import { CopyPlus, RotateCcw, Trash2 } from "lucide-react";
+import { CopyPlus, Trash2 } from "lucide-react";
 import type { DesktopSettings, PromptSnippet } from "@/lib/settings";
 import { DEFAULT_SNIPPET_ID } from "@/lib/settings";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,6 @@ type SnippetManagerProps = {
   onSelectSnippet: (selectedSnippetId: string) => void;
   onAddSnippet: () => void;
   onDuplicateSnippet: () => void;
-  onResetBuiltIns: () => void;
   onUpdateSelectedSnippet: (patch: Partial<PromptSnippet>) => void;
   onDeleteSnippet: () => void;
   onSaveSnippetSettings: () => void;
@@ -33,7 +32,6 @@ export function SnippetManager({
   onSelectSnippet,
   onAddSnippet,
   onDuplicateSnippet,
-  onResetBuiltIns,
   onUpdateSelectedSnippet,
   onDeleteSnippet,
   onSaveSnippetSettings,
@@ -49,10 +47,6 @@ export function SnippetManager({
           <Button type="button" size="sm" variant="outline" onClick={onDuplicateSnippet}>
             <CopyPlus size={14} />
             Duplicate
-          </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={onResetBuiltIns}>
-            <RotateCcw size={14} />
-            Reset built-ins
           </Button>
         </div>
       </div>
@@ -88,6 +82,7 @@ export function SnippetManager({
           </Button>
         </div>
         <Input
+          className="snippet-name-input"
           value={selectedSnippet?.name ?? ""}
           disabled={!canEditSelected}
           onChange={(event) => onUpdateSelectedSnippet({ name: event.target.value })}

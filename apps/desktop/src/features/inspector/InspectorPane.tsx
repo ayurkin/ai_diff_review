@@ -10,6 +10,7 @@ const FileInspector = lazy(() => import("@/components/FileInspector"));
 type InspectorPaneProps = {
   diff: FileDiff | null;
   preview: FilePreview | null;
+  contentScope: string;
   viewMode: InspectorViewMode;
   isLoading: boolean;
   editorFontSize: number;
@@ -25,6 +26,7 @@ type InspectorPaneProps = {
 export function InspectorPane({
   diff,
   preview,
+  contentScope,
   viewMode,
   isLoading,
   editorFontSize,
@@ -43,6 +45,7 @@ export function InspectorPane({
           <FileInspector
             diff={diff}
             preview={preview}
+            contentScope={contentScope}
             viewMode={viewMode}
             isLoading={isLoading}
             editorFontSize={editorFontSize}

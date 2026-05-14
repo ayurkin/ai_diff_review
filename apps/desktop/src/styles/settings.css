@@ -82,6 +82,34 @@
   height: 30px;
 }
 
+.settings-sheet [data-slot="input"] {
+  box-shadow: none !important;
+  outline: none !important;
+  transition: none !important;
+  --tw-ring-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-shadow: 0 0 #0000 !important;
+}
+
+.settings-sheet [data-slot="input"]:hover,
+.settings-sheet [data-slot="input"]:focus,
+.settings-sheet [data-slot="input"]:focus-visible,
+.settings-sheet [data-slot="input"]:focus-within,
+.settings-sheet [data-slot="input"]:active {
+  border-color: var(--input) !important;
+  box-shadow: none !important;
+  outline: none !important;
+  outline-color: transparent !important;
+  outline-offset: 0 !important;
+  outline-style: none !important;
+  outline-width: 0 !important;
+  --tw-ring-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-shadow: 0 0 #0000 !important;
+}
+
 .settings-check-row {
   display: flex;
   align-items: center;
@@ -146,6 +174,14 @@
 .pattern-input:focus-visible {
   border-color: var(--border);
   background: var(--card);
+}
+
+.pattern-input:focus,
+.pattern-input:focus-visible,
+.pattern-input:focus-within,
+.pattern-input:active {
+  border-color: transparent !important;
+  background: transparent !important;
 }
 
 .settings-field-full {

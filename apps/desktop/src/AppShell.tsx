@@ -68,7 +68,7 @@ type AppShellProps = {
   onCollapseAll: () => void;
   onCommitChange: (side: "base" | "compare", value: string) => void;
   onCopyTreePaths: (paths: string[], absolute: boolean) => void;
-  onCopyPrompt: (promptDraft: string, settings?: DesktopSettings) => void;
+  onCopyPrompt: (promptDraft: string) => void;
   onEditorLineChange: (path: string, line: number) => void;
   onDiffLayoutChange: (layout: DiffLayout) => void;
   onExpandAll: () => void;
@@ -213,6 +213,7 @@ export function AppShell(props: AppShellProps) {
         <InspectorPane
           diff={fileDiff}
           preview={filePreview}
+          contentScope={currentDiffKey || repo?.repoId || "workspace"}
           viewMode={inspectorMode}
           isLoading={isFileLoading}
           editorFontSize={settings.editorFontSize}
@@ -232,7 +233,7 @@ export function AppShell(props: AppShellProps) {
         disabled={!repo}
         isBusy={isBusy}
         onOpenPrompt={props.onOpenPrompt}
-        onCopyPrompt={() => props.onCopyPrompt(promptDraft, settings)}
+        onCopyPrompt={() => props.onCopyPrompt(promptDraft)}
       />
 
       {toast ? <div className={`app-toast toast-${toast.kind}`}>{toast.message}</div> : null}

@@ -1,21 +1,18 @@
-import Editor, {
-  DiffEditor,
-  type DiffOnMount,
-  type OnMount,
-} from "@monaco-editor/react";
+import Editor, { DiffEditor } from "@monaco-editor/react";
 import { FileWarning, Loader2 } from "lucide-react";
 import type { FileDiff, FilePreview } from "@/api";
 import {
-  createAnimationFrameScheduler,
-  createDiffEditorChromeScheduler,
   diffModelPath,
-  layoutEditor,
-  normalizeDiffEditorChrome,
-  normalizeEditorChrome,
+  editorModelPath,
   normalizedDiffEditorChromeOptions,
   normalizedEditorChromeOptions,
-  observeEditorResize,
 } from "@/components/monaco/editorChrome";
+import {
+  editorInstanceKey,
+  handleDiffMount,
+  handleEditorMount,
+  languageForPath,
+} from "@/components/monaco/fileInspectorMonaco";
 import { setupMonaco } from "@/components/monaco/setupMonaco";
 import { defineMonacoThemes, monacoThemeName } from "@/components/monaco/themes";
 import { Button } from "@/components/ui/button";
@@ -27,6 +24,7 @@ export type InspectorViewMode = "diff" | "result" | "content";
 type FileInspectorProps = {
   diff: FileDiff | null;
   preview: FilePreview | null;
+  contentScope: string;
   viewMode: InspectorViewMode;
   isLoading: boolean;
   editorFontSize: number;
@@ -44,6 +42,7 @@ setupMonaco();
 export default function FileInspector({
   diff,
   preview,
+  contentScope,
   viewMode,
   isLoading,
   editorFontSize,
@@ -64,6 +63,7 @@ export default function FileInspector({
       <DiffInspector
         diff={diff}
         preview={preview}
+        contentScope={contentScope}
         viewMode={viewMode === "content" ? "result" : viewMode}
         isLoading={isLoading}
         editorFontSize={editorFontSize}
@@ -82,6 +82,7 @@ export default function FileInspector({
     return (
       <ContentInspector
         preview={preview}
+        contentScope={contentScope}
         isLoading={isLoading}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
@@ -98,6 +99,7 @@ export default function FileInspector({
 function DiffInspector({
   diff,
   preview,
+  contentScope,
   viewMode,
   isLoading,
   editorFontSize,
@@ -112,14 +114,14 @@ function DiffInspector({
   const additions = diff.file.additions ?? 0;
   const deletions = diff.file.deletions ?? 0;
   const hasFallback = diff.file.isBinary || diff.isTooLarge;
+  const renameOnly = isRenameOnlyDiff(diff, additions, deletions);
 
   return (
     <section className="editor-shell">
       <header className="editor-header">
         <div className="editor-title no-checkbox">
           <div>
-            <h1>{diff.file.path}</h1>
-            {diff.file.oldPath ? <p>{diff.file.oldPath}</p> : null}
+            <h1 title={renameTitle(diff.file.oldPath, diff.file.path)}>{diff.file.path}</h1>
           </div>
         </div>
         <div className="editor-meta">
@@ -159,6 +161,7 @@ function DiffInspector({
           preview={preview}
           isLoading={isLoading}
           path={diff.file.path}
+          contentScope={contentScope}
           editorFontSize={editorFontSize}
           mouseWheelEditorZoom={mouseWheelEditorZoom}
           colorTheme={colorTheme}
@@ -173,19 +176,26 @@ function DiffInspector({
               : "Large file. Content preview is skipped."
           }
         />
+      ) : renameOnly ? (
+        <RenameOnlyState oldPath={diff.file.oldPath ?? diff.file.path} newPath={diff.file.path} />
       ) : (
         <DiffEditor
+          key={editorInstanceKey("diff", contentScope, diff.file.oldPath ?? "", diff.file.path, diffLayout)}
           className="monaco-host"
           original={diff.oldContent ?? ""}
           modified={diff.newContent ?? ""}
-          originalModelPath={diffModelPath(diff.file.path, "original")}
-          modifiedModelPath={diffModelPath(diff.file.path, "modified")}
-          keepCurrentOriginalModel
-          keepCurrentModifiedModel
+          originalModelPath={diffModelPath(contentScope, diff.file.oldPath ?? diff.file.path, "original")}
+          modifiedModelPath={diffModelPath(contentScope, diff.file.path, "modified")}
           language={languageForPath(diff.file.path)}
           theme={monacoThemeName(colorTheme)}
           beforeMount={defineMonacoThemes}
-          onMount={handleDiffMount(diff.file.path, getInitialLine, onEditorLineChange)}
+          onMount={handleDiffMount({
+            path: diff.file.path,
+            originalText: diff.oldContent ?? "",
+            modifiedText: diff.newContent ?? "",
+            getInitialLine,
+            onEditorLineChange,
+          })}
           options={{
             automaticLayout: true,
             contextmenu: true,
@@ -215,6 +225,7 @@ function DiffInspector({
 
 function ContentInspector({
   preview,
+  contentScope,
   isLoading,
   editorFontSize,
   mouseWheelEditorZoom,
@@ -223,6 +234,7 @@ function ContentInspector({
   onEditorLineChange,
 }: {
   preview: FilePreview;
+  contentScope: string;
   isLoading: boolean;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
@@ -247,6 +259,7 @@ function ContentInspector({
         preview={preview}
         isLoading={isLoading}
         path={preview.path}
+        contentScope={contentScope}
         editorFontSize={editorFontSize}
         mouseWheelEditorZoom={mouseWheelEditorZoom}
         colorTheme={colorTheme}
@@ -261,6 +274,7 @@ function ResultEditor({
   preview,
   isLoading,
   path,
+  contentScope,
   editorFontSize,
   mouseWheelEditorZoom,
   colorTheme,
@@ -270,6 +284,7 @@ function ResultEditor({
   preview: FilePreview | null;
   isLoading: boolean;
   path: string;
+  contentScope: string;
   editorFontSize: number;
   mouseWheelEditorZoom: boolean;
   colorTheme: ResolvedTheme;
@@ -287,7 +302,9 @@ function ResultEditor({
   }
   return (
     <Editor
+      key={editorInstanceKey("result", contentScope, path)}
       className="monaco-host result-monaco-host"
+      path={editorModelPath(contentScope, path, "result")}
       value={preview.content}
       language={languageForPath(path)}
       theme={monacoThemeName(colorTheme)}
@@ -316,89 +333,28 @@ function ResultEditor({
   );
 }
 
-function handleDiffMount(
-  path: string,
-  getInitialLine: (path: string) => number | undefined,
-  onEditorLineChange: (path: string, line: number) => void,
-): DiffOnMount {
-  return (editor) => {
-    const modified = editor.getModifiedEditor();
-    const diffModel = editor.getModel();
-    const originalModel = diffModel?.original;
-    const modifiedModel = diffModel?.modified;
-    normalizeDiffEditorChrome(editor, { force: true });
-    const scheduleLayout = createAnimationFrameScheduler(() => {
-      layoutEditor(editor);
-    });
-    const scheduleChrome = createDiffEditorChromeScheduler(editor);
-    const cleanupResize = observeEditorResize(editor, () => {
-      scheduleChrome();
-    });
-    revealLine(modified, getInitialLine(path));
-    const disposable = modified.onDidChangeCursorPosition((event) => {
-      onEditorLineChange(path, event.position.lineNumber);
-    });
-    const scheduleEditorUpdate = () => {
-      scheduleLayout();
-      scheduleChrome();
-    };
-    const diffDisposable = editor.onDidUpdateDiff(scheduleEditorUpdate);
-    const modelDisposable = editor.onDidChangeModel(scheduleEditorUpdate);
-    scheduleLayout();
-    scheduleChrome();
-    editor.onDidDispose(() => {
-      disposable.dispose();
-      diffDisposable.dispose();
-      modelDisposable.dispose();
-      cleanupResize();
-      scheduleLayout.dispose();
-      scheduleChrome.dispose();
-      originalModel?.dispose();
-      modifiedModel?.dispose();
-    });
-  };
-}
-
-function handleEditorMount(
-  path: string,
-  getInitialLine: (path: string) => number | undefined,
-  onEditorLineChange: (path: string, line: number) => void,
-): OnMount {
-  return (editor) => {
-    normalizeEditorChrome(editor, { force: true });
-    const cleanupResize = observeEditorResize(editor, () => {
-      normalizeEditorChrome(editor);
-    });
-    revealLine(editor, getInitialLine(path));
-    const disposable = editor.onDidChangeCursorPosition((event) => {
-      onEditorLineChange(path, event.position.lineNumber);
-    });
-    editor.onDidDispose(() => {
-      disposable.dispose();
-      cleanupResize();
-    });
-  };
-}
-
-function revealLine(
-  editor: Parameters<OnMount>[0],
-  line: number | undefined,
-) {
-  if (!line) {
-    return;
-  }
-  const model = editor.getModel();
-  const maxLine = model?.getLineCount() ?? line;
-  const lineNumber = Math.min(Math.max(line, 1), maxLine);
-  editor.setPosition({ lineNumber, column: 1 });
-  editor.revealLineInCenterIfOutsideViewport(lineNumber);
-}
-
 function EmptyState({ label }: { label: string }) {
   return (
     <div className="empty-detail">
       <FileWarning size={22} />
       <span>{label}</span>
+    </div>
+  );
+}
+
+function RenameOnlyState({
+  oldPath,
+  newPath,
+}: {
+  oldPath: string;
+  newPath: string;
+}) {
+  return (
+    <div className="empty-detail rename-only-state">
+      <span>Renamed without content changes.</span>
+      <code>{oldPath}</code>
+      <span>-&gt;</span>
+      <code>{newPath}</code>
     </div>
   );
 }
@@ -410,39 +366,6 @@ function LoadingState({ label }: { label: string }) {
       <span>{label}</span>
     </div>
   );
-}
-
-function languageForPath(path: string) {
-  const ext = path.split(".").pop()?.toLowerCase();
-  switch (ext) {
-    case "ts":
-    case "tsx":
-      return "typescript";
-    case "js":
-    case "jsx":
-    case "mjs":
-    case "cjs":
-      return "javascript";
-    case "json":
-    case "jsonc":
-      return "json";
-    case "md":
-    case "markdown":
-      return "markdown";
-    case "rs":
-      return "rust";
-    case "css":
-      return "css";
-    case "html":
-      return "html";
-    case "toml":
-      return "toml";
-    case "yaml":
-    case "yml":
-      return "yaml";
-    default:
-      return "plaintext";
-  }
 }
 
 function statusText(status: string) {
@@ -465,4 +388,17 @@ function statusText(status: string) {
 
 function statusClass(status: string) {
   return `status-${status.charAt(0).toLowerCase() || "unknown"}`;
+}
+
+function isRenameOnlyDiff(diff: FileDiff, additions: number, deletions: number) {
+  return Boolean(
+    diff.file.oldPath &&
+      additions === 0 &&
+      deletions === 0 &&
+      (diff.oldContent ?? "") === (diff.newContent ?? ""),
+  );
+}
+
+function renameTitle(oldPath: string | undefined, newPath: string) {
+  return oldPath ? `${oldPath} -> ${newPath}` : newPath;
 }

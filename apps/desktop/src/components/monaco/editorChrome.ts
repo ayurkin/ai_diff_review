@@ -164,6 +164,18 @@ export function layoutEditor(editor: LayoutEditor) {
   editor.layout();
 }
 
-export function diffModelPath(path: string, side: "original" | "modified") {
-  return `ai-review://diff/${encodeURIComponent(path)}/${side}`;
+export function diffModelPath(
+  scope: string,
+  path: string,
+  side: "original" | "modified",
+) {
+  return `ai-review://diff/${encodeURIComponent(scope)}/${encodeURIComponent(path)}/${side}`;
+}
+
+export function editorModelPath(
+  scope: string,
+  path: string,
+  kind: "content" | "result",
+) {
+  return `ai-review://editor/${encodeURIComponent(scope)}/${encodeURIComponent(path)}/${kind}`;
 }
