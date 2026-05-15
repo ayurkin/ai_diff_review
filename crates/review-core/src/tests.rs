@@ -696,6 +696,47 @@ fn prompt_can_include_result_content_for_modified_files() {
 }
 
 #[test]
+fn prompt_keeps_quotes_readable_in_patch_and_result_content() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    fs::write(
+        repo.path().join("Dockerfile"),
+        [
+            "FROM python:3.12-slim",
+            "RUN echo \"<ready>&safe\"",
+            "CMD [\"uv\", \"run\", \"uvicorn\"]",
+            "",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "add dockerfile"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let built = client
+        .build_review_prompt_with_template_and_options(
+            &summary.resolved,
+            "Review.",
+            "{{instructions}}\n{{changed_files}}",
+            &summary.files,
+            &[],
+            PromptBuildOptions {
+                changed_files_content: PromptChangedFilesContent::PatchAndResult,
+                ..PromptBuildOptions::default()
+            },
+        )
+        .unwrap();
+
+    assert!(built.prompt.contains("CMD [\"uv\", \"run\", \"uvicorn\"]"));
+    assert!(built.prompt.contains("RUN echo \"&lt;ready&gt;&amp;safe\""));
+    assert!(!built.prompt.contains("&quot;"));
+}
+
+#[test]
 fn prompt_instructions_keep_user_text_readable() {
     let repo = RepoFixture::new();
     run(repo.path(), ["checkout", "-b", "feature"]);

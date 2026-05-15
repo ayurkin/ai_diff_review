@@ -46,6 +46,7 @@ export type PromptSnippet = {
   id: string;
   name: string;
   body: string;
+  createdAt: number;
   isBuiltIn?: boolean;
 };
 
@@ -58,7 +59,9 @@ const STORE_PATH = "ai-review-settings.json";
 const STORE_KEY = "settings";
 const LOCAL_STORAGE_KEY = "ai-review:desktop-settings";
 export const MAX_INSTRUCTION_CHARS = 20_000;
-export const DEFAULT_SNIPPET_ID = "code-review";
+export const DEFAULT_PROMPT_TEXT =
+  "Review the changes. Pay attention to bugs, logical errors, performance, and code quality.";
+export const DEFAULT_SNIPPET_ID = "review";
 export const MIN_UI_FONT_SIZE = 11;
 export const MAX_UI_FONT_SIZE = 18;
 export const MIN_EDITOR_FONT_SIZE = 11;
@@ -109,9 +112,9 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   workspacesByRepo: {},
   diffIgnorePatterns: DEFAULT_DIFF_IGNORE.map(toPatternEntry),
   projectIgnorePatterns: DEFAULT_PROJECT_IGNORE.map(toPatternEntry),
-  lastInstruction: "Review changes.",
+  lastInstruction: DEFAULT_PROMPT_TEXT,
   selectedSnippetId: DEFAULT_SNIPPET_ID,
-  promptSnippets: builtInPromptSnippets(),
+  promptSnippets: defaultPromptSnippets(),
   theme: "dark",
   uiFontSize: 13,
   editorFontSize: 13,
@@ -237,7 +240,7 @@ function normalizeSelectedSnippetId(
   return typeof requestedSnippetId === "string" &&
     promptSnippets.some((snippet) => snippet.id === requestedSnippetId)
     ? requestedSnippetId
-    : DEFAULT_SNIPPET_ID;
+    : promptSnippets[0]?.id ?? DEFAULT_SNIPPET_ID;
 }
 
 export function resetIgnoreDefaults(settings: DesktopSettings): DesktopSettings {
@@ -255,53 +258,14 @@ export function normalizeInstruction(value: unknown): string {
   return value.trimEnd().slice(0, MAX_INSTRUCTION_CHARS);
 }
 
-export function builtInPromptSnippets(): PromptSnippet[] {
+export function defaultPromptSnippets(): PromptSnippet[] {
   return [
     {
       id: DEFAULT_SNIPPET_ID,
-      name: "Code Review",
-      isBuiltIn: true,
-      body: [
-        "Review these changes.",
-        "",
-        "Focus on correctness, maintainability, hidden regressions, and missing tests.",
-      ].join("\n"),
-    },
-    {
-      id: "bug-risk-review",
-      name: "Bug Risk Review",
-      isBuiltIn: true,
-      body: [
-        "Focus on correctness regressions, edge cases, and missing tests.",
-        "Call out only risks that are directly supported by the diff or selected context.",
-      ].join("\n"),
-    },
-    {
-      id: "security-review",
-      name: "Security Review",
-      isBuiltIn: true,
-      body: [
-        "Review these changes for realistic security issues. Ignore speculative findings.",
-        "Prioritize exploitable paths, missing authorization, unsafe input handling, and secret exposure.",
-      ].join("\n"),
-    },
-    {
-      id: "performance-review",
-      name: "Performance Review",
-      isBuiltIn: true,
-      body: [
-        "Review these changes for performance regressions, unnecessary I/O, and avoidable rendering work.",
-        "Pay attention to large files, repeated Git operations, unnecessary React renders, and blocking UI flows.",
-      ].join("\n"),
-    },
-    {
-      id: "minimal-summary",
-      name: "Minimal Summary",
-      isBuiltIn: true,
-      body: [
-        "Summarize the changed files and point out only high-confidence risks.",
-        "Keep the answer brief and skip low-confidence suggestions.",
-      ].join("\n"),
+      name: "Review",
+      body: DEFAULT_PROMPT_TEXT,
+      createdAt: 0,
+      isBuiltIn: false,
     },
   ];
 }
@@ -382,20 +346,31 @@ function normalizeWorkspaces(input: unknown): Record<string, RepoWorkspaceState>
 }
 
 function normalizePromptSnippets(input: unknown): PromptSnippet[] {
-  const builtIns = builtInPromptSnippets();
   if (!Array.isArray(input)) {
-    return builtIns;
+    return defaultPromptSnippets();
   }
-  const custom = input
-    .filter((snippet): snippet is Partial<PromptSnippet> => Boolean(snippet))
-    .filter((snippet) => !snippet.isBuiltIn)
-    .map((snippet) => ({
+  const entries: unknown[] = input;
+  const snippets = entries
+    .map((snippet, index) => ({ snippet, index }))
+    .filter((entry): entry is { snippet: Partial<PromptSnippet>; index: number } => {
+      const snippet = entry.snippet as Partial<PromptSnippet> | null | undefined;
+      return Boolean(snippet) && !snippet?.isBuiltIn;
+    })
+    .map(({ snippet, index }) => ({
       id: snippet.id || stablePatternId(`${snippet.name ?? "snippet"}:${snippet.body ?? ""}`),
-      name: snippet.name || "Untitled",
-      body: typeof snippet.body === "string" && snippet.body.trim() ? snippet.body : "Review changes.",
+      name: typeof snippet.name === "string" ? snippet.name : "Untitled",
+      body: typeof snippet.body === "string" ? snippet.body : DEFAULT_PROMPT_TEXT,
+      createdAt: normalizeSnippetCreatedAt(snippet.createdAt, index + 1),
       isBuiltIn: false,
-    }));
-  return [...builtIns, ...custom];
+    }))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return snippets.length ? snippets : defaultPromptSnippets();
+}
+
+function normalizeSnippetCreatedAt(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.round(value))
+    : fallback;
 }
 
 function stringOrUndefined(value: unknown) {

@@ -84,6 +84,7 @@ export function PromptComposerSheet({
                 selectedTokenLabel={selectedTokenLabel}
                 textareaRef={draft.textareaRef}
                 onInsertSnippet={draft.insertSnippet}
+                onSaveAsSnippet={draft.savePromptAsSnippet}
                 onPromptChange={draft.updatePrompt}
                 onError={onError}
               />
@@ -92,15 +93,10 @@ export function PromptComposerSheet({
               <SnippetManager
                 draftSettings={draft.draftSettings}
                 selectedSnippet={draft.selectedSnippet}
-                canEditSelected={draft.canEditSelected}
-                onSelectSnippet={(selectedSnippetId) =>
-                  draft.setDraftSettings({ ...draft.draftSettings, selectedSnippetId })
-                }
+                onSelectSnippet={(selectedSnippetId) => draft.updateDraftSettings({ selectedSnippetId })}
                 onAddSnippet={draft.addSnippet}
-                onDuplicateSnippet={draft.duplicateSnippet}
                 onUpdateSelectedSnippet={draft.updateSelectedSnippet}
                 onDeleteSnippet={draft.deleteSnippet}
-                onSaveSnippetSettings={() => draft.saveSettings()}
               />
             </TabsContent>
           </ScrollArea>

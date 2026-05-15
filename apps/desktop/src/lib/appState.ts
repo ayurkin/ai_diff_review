@@ -5,7 +5,8 @@ import { fileKey } from "@/api";
 export type TabKey = "diff" | "project" | "selected";
 export type ToastState = { message: string; kind: "info" | "error" } | null;
 
-export const DEFAULT_PROMPT_DRAFT = "Review changes.";
+export const DEFAULT_PROMPT_DRAFT =
+  "Review the changes. Pay attention to bugs, logical errors, performance, and code quality.";
 export const DEFAULT_SIDEBAR_RATIO = 0.36;
 export const MIN_SIDEBAR_WIDTH = 300;
 export const MIN_DETAIL_WIDTH = 320;

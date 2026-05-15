@@ -59,11 +59,10 @@ export function usePromptController({
   async function savePromptComposerSettings(nextSettings: DesktopSettings) {
     const updatedSettings = {
       ...nextSettings,
-      lastInstruction: normalizeInstruction(promptDraft),
+      lastInstruction: normalizeInstruction(nextSettings.lastInstruction),
     };
     setSettings(updatedSettings);
     await saveDesktopSettings(updatedSettings);
-    setToast({ message: "Prompt saved", kind: "info" });
   }
 
   function handlePromptDraftChange(value: string) {

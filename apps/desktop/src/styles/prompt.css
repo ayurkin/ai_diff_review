@@ -72,8 +72,7 @@
 }
 
 .prompt-editor-section,
-.snippet-manager,
-.snippet-editor {
+.snippet-manager {
   display: grid;
   gap: 8px;
   border: 1px solid var(--border);
@@ -82,12 +81,29 @@
   padding: 10px;
 }
 
+.snippet-editor {
+  display: grid;
+  gap: 8px;
+}
+
 .prompt-editor-toolbar {
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 30px;
+}
+
+.save-snippet-inline {
+  min-width: 220px;
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) max-content max-content;
+  align-items: center;
+  gap: 6px;
+}
+
+.save-snippet-name {
+  height: 30px;
 }
 
 .prompt-editor-meta {
@@ -194,10 +210,6 @@
   --tw-ring-shadow: 0 0 #0000 !important;
   --tw-ring-offset-shadow: 0 0 #0000 !important;
   --tw-shadow: 0 0 #0000 !important;
-}
-
-.snippet-save-button {
-  justify-self: end;
 }
 
 .inspector-skeleton {

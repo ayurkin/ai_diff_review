@@ -99,21 +99,28 @@ pub(crate) fn comparison_xml(resolved: &ResolvedDiffSpec) -> String {
         <right_rev>{right_rev}</right_rev>
     </diff>"#,
         mode = resolved.spec.mode,
-        base_branch = escape_xml(&resolved.spec.base.branch),
-        base_sha = escape_xml(&resolved.base_sha),
-        compare_branch = escape_xml(&resolved.spec.compare.branch),
-        compare_sha = escape_xml(&resolved.compare_sha),
-        left_rev = escape_xml(&resolved.left_rev),
-        right_rev = escape_xml(&resolved.right_rev),
+        base_branch = escape_xml_attr(&resolved.spec.base.branch),
+        base_sha = escape_xml_attr(&resolved.base_sha),
+        compare_branch = escape_xml_attr(&resolved.spec.compare.branch),
+        compare_sha = escape_xml_attr(&resolved.compare_sha),
+        left_rev = escape_xml_text(&resolved.left_rev),
+        right_rev = escape_xml_text(&resolved.right_rev),
     )
 }
 
-pub(crate) fn escape_xml(value: &str) -> String {
+pub(crate) fn escape_xml_attr(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+pub(crate) fn escape_xml_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn truncate_to_boundary(value: &mut String, limit: usize) {

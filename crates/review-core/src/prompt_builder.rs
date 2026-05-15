@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::prompt::{
-    append_limited, comparison_xml, escape_xml, prompt_limit, render_prompt_template,
-    truncate_with_marker, PromptTemplateParts,
+    append_limited, comparison_xml, escape_xml_attr, escape_xml_text, prompt_limit,
+    render_prompt_template, truncate_with_marker, PromptTemplateParts,
 };
 use crate::{
     default_prompt_template, FileChange, FileStatus, GitClient, PromptBuildOptions,
@@ -63,7 +63,7 @@ impl GitClient {
             let patch = self.files_patch(resolved, diff_files)?;
             if append_limited(
                 &mut files_xml,
-                &format!("\n<diff_patch>\n{}\n</diff_patch>\n", escape_xml(&patch)),
+                &format!("\n<diff_patch>\n{}\n</diff_patch>\n", escape_xml_text(&patch)),
                 limit,
                 "\n<!-- changed files truncated -->\n",
             ) {
@@ -98,9 +98,9 @@ impl GitClient {
                 &mut files_xml,
                 &format!(
                     "\n<file path=\"{}\" status=\"{}\">\n<content_compare>\n{}\n</content_compare>\n</file>\n",
-                    escape_xml(&file.path),
-                    escape_xml(&file.status_label),
-                    escape_xml(&content.unwrap_or_default()),
+                    escape_xml_attr(&file.path),
+                    escape_xml_attr(&file.status_label),
+                    escape_xml_text(&content.unwrap_or_default()),
                 ),
                 limit,
                 "\n<!-- changed file content truncated -->\n",
@@ -211,8 +211,8 @@ impl GitClient {
                 &mut context_xml,
                 &format!(
                     "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
-                    escape_xml(path),
-                    escape_xml(&content.unwrap_or_default())
+                    escape_xml_attr(path),
+                    escape_xml_text(&content.unwrap_or_default())
                 ),
                 limit.saturating_sub(files_xml_len),
                 "\n<!-- supplementary files truncated -->\n",

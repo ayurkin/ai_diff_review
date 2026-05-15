@@ -18,6 +18,7 @@ type FileTreeProps = {
   selected: Set<string>;
   activePath?: string;
   rowHeight: number;
+  repoRoot?: string;
   showPathContext?: boolean;
   onToggleFile: (id: FileId) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
@@ -48,6 +49,7 @@ export function FileTree({
   selected,
   activePath,
   rowHeight,
+  repoRoot,
   showPathContext = false,
   onToggleFile,
   onToggleFolder,
@@ -158,12 +160,7 @@ export function FileTree({
   }
 
   if (rows.length === 0) {
-    return (
-      <div className="empty-list">
-        <FileText size={18} />
-        <span>No files</span>
-      </div>
-    );
+    return <EmptyFileTree />;
   }
 
   return (
@@ -181,6 +178,7 @@ export function FileTree({
               key={row.key}
               row={row}
               {...sharedProps}
+              repoRoot={repoRoot}
               onToggleExpanded={onToggleExpanded}
               onToggleFolder={onToggleFolder}
             />
@@ -192,6 +190,7 @@ export function FileTree({
               active={activePath === row.file.path}
               highlighted={highlightedPaths.has(row.file.path)}
               checked={selected.has(fileKey(row.file.id))}
+              repoRoot={repoRoot}
               showPathContext={showPathContext}
               onCheckboxClick={handleFileCheckboxClick}
               onOpenClick={handleFileOpenClick}
@@ -211,10 +210,20 @@ export function FileTree({
   );
 }
 
+function EmptyFileTree() {
+  return (
+    <div className="empty-list">
+      <FileText size={18} />
+      <span>No files</span>
+    </div>
+  );
+}
+
 function FolderTreeRow({
   row,
   rowHeight,
   y,
+  repoRoot,
   onContextMenu,
   onToggleExpanded,
   onToggleFolder,
@@ -222,6 +231,7 @@ function FolderTreeRow({
   row: FileTreeFolderRow;
   rowHeight: number;
   y: number;
+  repoRoot?: string;
   onContextMenu: (event: MouseEvent, menu: TreeContextMenuTarget) => void;
   onToggleExpanded: (path: string) => void;
   onToggleFolder: (ids: FileId[], selected: boolean) => void;
@@ -257,6 +267,7 @@ function FolderTreeRow({
       <button
         type="button"
         className="tree-open-target folder-target"
+        title={fullPathTitle(repoRoot, row.path)}
         onClick={() => onToggleExpanded(row.path)}
       >
         <Folder size={15} />
@@ -276,6 +287,7 @@ function FileTreeRow({
   active,
   highlighted,
   checked,
+  repoRoot,
   showPathContext,
   onContextMenu,
   onCheckboxClick,
@@ -287,6 +299,7 @@ function FileTreeRow({
   active: boolean;
   highlighted: boolean;
   checked: boolean;
+  repoRoot?: string;
   showPathContext: boolean;
   onContextMenu: (event: MouseEvent, menu: TreeContextMenuTarget) => void;
   onCheckboxClick: (
@@ -319,7 +332,11 @@ function FileTreeRow({
       <button
         type="button"
         className="tree-open-target file-target"
-        title={row.file.oldPath ? `${row.file.oldPath} -> ${row.file.path}` : row.file.path}
+        title={
+          row.file.oldPath
+            ? `${fullPathTitle(repoRoot, row.file.oldPath)} -> ${fullPathTitle(repoRoot, row.file.path)}`
+            : fullPathTitle(repoRoot, row.file.path)
+        }
         onClick={(event) => onOpenClick(event, row.file)}
       >
         <span className="tree-file-main">
@@ -420,6 +437,21 @@ function dirname(path: string) {
   const parts = path.split("/");
   parts.pop();
   return parts.join("/");
+}
+
+function fullPathTitle(repoRoot: string | undefined, relativePath: string) {
+  if (!repoRoot) {
+    return relativePath;
+  }
+  const root = repoRoot.replace(/\/+$/, "");
+  const path = relativePath.replace(/^\/+/, "");
+  return homeTilde(`${root}/${path}`);
+}
+
+function homeTilde(path: string) {
+  return path
+    .replace(/^\/Users\/[^/]+(?=\/|$)/, "~")
+    .replace(/^\/home\/[^/]+(?=\/|$)/, "~");
 }
 
 function statusFromLabel(label: string | undefined): FileStatus | undefined {

@@ -169,6 +169,7 @@ export function AppShell(props: AppShellProps) {
           activeTab={activeTab}
           search={search}
           rowHeight={treeRowHeight}
+          repoRoot={repo?.root}
           visibleFiles={visibleFiles}
           diffCount={diffFiles.length}
           projectCount={projectTreeFiles.length}

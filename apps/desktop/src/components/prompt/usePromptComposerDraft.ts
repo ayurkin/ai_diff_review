@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopSettings, PromptSnippet } from "@/lib/settings";
 import {
-  builtInPromptSnippets,
   DEFAULT_SNIPPET_ID,
+  DEFAULT_PROMPT_TEXT,
   MAX_INSTRUCTION_CHARS,
   normalizeSettings,
 } from "@/lib/settings";
@@ -44,14 +44,15 @@ export function usePromptComposerDraft({
       draftSettings.promptSnippets.find(
         (snippet) => snippet.id === draftSettings.selectedSnippetId,
       ) ??
-      draftSettings.promptSnippets.find((snippet) => snippet.id === DEFAULT_SNIPPET_ID) ??
       draftSettings.promptSnippets[0],
     [draftSettings.promptSnippets, draftSettings.selectedSnippetId],
   );
-  const canEditSelected = Boolean(selectedSnippet && !selectedSnippet.isBuiltIn);
 
   function saveSettings(nextSettings = draftSettings) {
-    const normalized = normalizeSettings(nextSettings);
+    const normalized = normalizeSettings({
+      ...nextSettings,
+      lastInstruction: draftPrompt,
+    });
     setDraftSettings(normalized);
     onSaveSettings(normalized);
     return normalized;
@@ -64,7 +65,7 @@ export function usePromptComposerDraft({
   }
 
   function updateDraftSettings(patch: Partial<DesktopSettings>) {
-    setDraftSettings((current) => ({ ...current, ...patch }));
+    saveSettings({ ...draftSettings, ...patch });
   }
 
   function insertSnippet(snippet: PromptSnippet) {
@@ -95,47 +96,49 @@ export function usePromptComposerDraft({
   }
 
   function addSnippet() {
-    const id = `snippet:${Date.now().toString(36)}`;
-    setDraftSettings({
+    const createdAt = Date.now();
+    const id = snippetId(createdAt);
+    saveSettings({
       ...draftSettings,
       selectedSnippetId: id,
       promptSnippets: [
-        ...draftSettings.promptSnippets,
         {
           id,
           name: "New snippet",
-          body: "Review these changes.",
+          body: DEFAULT_PROMPT_TEXT,
+          createdAt,
           isBuiltIn: false,
         },
+        ...draftSettings.promptSnippets,
       ],
     });
     setActiveTab("snippets");
   }
 
-  function duplicateSnippet() {
-    const source = selectedSnippet ?? builtInPromptSnippets()[0];
-    const id = `snippet:${Date.now().toString(36)}`;
-    setDraftSettings({
+  function savePromptAsSnippet(name: string) {
+    const createdAt = Date.now();
+    const id = snippetId(createdAt);
+    saveSettings({
       ...draftSettings,
       selectedSnippetId: id,
       promptSnippets: [
-        ...draftSettings.promptSnippets,
         {
           id,
-          name: `${source.name} Copy`,
-          body: source.body,
+          name: name.trim() || defaultSnippetName(new Date(createdAt)),
+          body: draftPrompt,
+          createdAt,
           isBuiltIn: false,
         },
+        ...draftSettings.promptSnippets,
       ],
     });
-    setActiveTab("snippets");
   }
 
   function updateSelectedSnippet(patch: Partial<PromptSnippet>) {
-    if (!selectedSnippet || selectedSnippet.isBuiltIn) {
+    if (!selectedSnippet) {
       return;
     }
-    setDraftSettings({
+    saveSettings({
       ...draftSettings,
       promptSnippets: draftSettings.promptSnippets.map((snippet) =>
         snippet.id === selectedSnippet.id ? { ...snippet, ...patch } : snippet,
@@ -144,29 +147,31 @@ export function usePromptComposerDraft({
   }
 
   function deleteSnippet() {
-    if (!selectedSnippet || selectedSnippet.isBuiltIn) {
+    if (!selectedSnippet) {
       return;
     }
-    setDraftSettings({
+    const remaining = draftSettings.promptSnippets.filter(
+      (snippet) => snippet.id !== selectedSnippet.id,
+    );
+    const nextSnippets =
+      remaining.length > 0 ? remaining : makeDefaultSnippetReplacement();
+    saveSettings({
       ...draftSettings,
-      selectedSnippetId: DEFAULT_SNIPPET_ID,
-      promptSnippets: draftSettings.promptSnippets.filter(
-        (snippet) => snippet.id !== selectedSnippet.id,
-      ),
+      selectedSnippetId: nextSnippets[0]?.id ?? DEFAULT_SNIPPET_ID,
+      promptSnippets: nextSnippets,
     });
   }
 
   return {
     activeTab,
-    canEditSelected,
     draftPrompt,
     draftSettings,
     selectedSnippet,
     textareaRef,
     addSnippet,
     deleteSnippet,
-    duplicateSnippet,
     insertSnippet,
+    savePromptAsSnippet,
     saveSettings,
     setActiveTab,
     setDraftSettings,
@@ -174,4 +179,33 @@ export function usePromptComposerDraft({
     updatePrompt,
     updateSelectedSnippet,
   };
+}
+
+export function defaultSnippetName(date = new Date()) {
+  const pad = (value: number) => value.toString().padStart(2, "0");
+  return [
+    "snippet",
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join("_");
+}
+
+function snippetId(createdAt: number) {
+  return `snippet:${createdAt.toString(36)}`;
+}
+
+function makeDefaultSnippetReplacement(): PromptSnippet[] {
+  return [
+    {
+      id: DEFAULT_SNIPPET_ID,
+      name: "Review",
+      body: DEFAULT_PROMPT_TEXT,
+      createdAt: Date.now(),
+      isBuiltIn: false,
+    },
+  ];
 }
