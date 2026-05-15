@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
-import type { CommitInfo, DiffMode, DiffSummary, RefInfo } from "@/api";
-import { EndpointField, OptionsMenu } from "@/components/CompareControls";
+import type { CommitInfo, RefInfo } from "@/api";
+import { EndpointField } from "@/components/CompareControls";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -19,17 +19,12 @@ type CompareBarProps = {
   baseCommitNextSkip?: number;
   compareCommitNextSkip?: number;
   loadingMoreCommits: "base" | "compare" | null;
-  mode: DiffMode;
-  renameDetection: boolean;
-  summary: DiffSummary | null;
   disabled: boolean;
   isBusy: boolean;
   onBranchChange: (side: "base" | "compare", value: string) => void;
   onCommitChange: (side: "base" | "compare", value: string) => void;
   onLoadMoreCommits: (side: "base" | "compare") => void;
   onRefresh: () => void;
-  onModeChange: (value: string) => void;
-  onRenameDetectionChange: (enabled: boolean) => void;
 };
 
 export function CompareBar({
@@ -43,17 +38,12 @@ export function CompareBar({
   baseCommitNextSkip,
   compareCommitNextSkip,
   loadingMoreCommits,
-  mode,
-  renameDetection,
-  summary,
   disabled,
   isBusy,
   onBranchChange,
   onCommitChange,
   onLoadMoreCommits,
   onRefresh,
-  onModeChange,
-  onRenameDetectionChange,
 }: CompareBarProps) {
   return (
     <section className="compare-bar compare-bar-v2">
@@ -99,14 +89,6 @@ export function CompareBar({
             </TooltipTrigger>
             <TooltipContent>Refresh</TooltipContent>
           </Tooltip>
-          <OptionsMenu
-            mode={mode}
-            renameDetection={renameDetection}
-            summary={summary}
-            disabled={disabled}
-            onModeChange={onModeChange}
-            onRenameDetectionChange={onRenameDetectionChange}
-          />
         </div>
       </div>
     </section>

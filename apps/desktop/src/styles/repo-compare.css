@@ -239,25 +239,3 @@
   color: var(--text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
-
-.options-menu {
-  width: 360px;
-}
-
-.option-item {
-  display: grid;
-  gap: 2px;
-}
-
-.option-item span:last-child,
-.resolved-revisions {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.resolved-revisions {
-  display: grid;
-  gap: 3px;
-  padding: 4px 8px 7px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}

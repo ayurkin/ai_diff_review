@@ -3,7 +3,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   RefObject,
 } from "react";
-import { type CommitInfo, type DiffMode, type DiffSummary, type FileId, type FileDiff, type FilePreview, type RefInfo, type RepoSnapshot } from "@/api";
+import { type CommitInfo, type FileId, type FileDiff, type FilePreview, type RefInfo, type RepoSnapshot } from "@/api";
 import type { InspectorViewMode } from "@/components/FileInspector";
 import { PromptComposerSheet } from "@/components/PromptComposerSheet";
 import { SettingsSheet } from "@/components/SettingsSheet";
@@ -40,13 +40,11 @@ type AppShellProps = {
   isFileLoading: boolean;
   isProjectLoading: boolean;
   loadingMoreCommits: "base" | "compare" | null;
-  mode: DiffMode;
   openedPath: string;
   projectLoadedForKey: string;
   projectTreeFiles: TreeFile[];
   promptComposerOpen: boolean;
   promptDraft: string;
-  renameDetection: boolean;
   repo: RepoSnapshot | null;
   resolvedTheme: ResolvedTheme;
   search: string;
@@ -55,7 +53,6 @@ type AppShellProps = {
   selectionCount: number;
   settings: DesktopSettings;
   settingsOpen: boolean;
-  summary: DiffSummary | null;
   toast: ToastState;
   treeRows: TreeRow[];
   treeRowHeight: number;
@@ -74,7 +71,6 @@ type AppShellProps = {
   onExpandAll: () => void;
   onInspectorModeChange: (mode: InspectorViewMode) => void;
   onLoadMoreCommits: (side: "base" | "compare") => void;
-  onModeChange: (value: string) => void;
   onOpenFile: (file: TreeFile) => void;
   onOpenPrompt: () => void;
   onOpenRecent: (path: string) => void;
@@ -82,7 +78,6 @@ type AppShellProps = {
   onPromptDraftChange: (value: string) => void;
   onPromptError: (message: string) => void;
   onRefresh: () => void;
-  onRenameDetectionChange: (enabled: boolean) => void;
   onSavePromptSettings: (settings: DesktopSettings) => void;
   onSaveSettings: (settings: DesktopSettings) => void;
   onSearchChange: (value: string) => void;
@@ -113,13 +108,11 @@ export function AppShell(props: AppShellProps) {
     isFileLoading,
     isProjectLoading,
     loadingMoreCommits,
-    mode,
     openedPath,
     projectLoadedForKey,
     projectTreeFiles,
     promptComposerOpen,
     promptDraft,
-    renameDetection,
     repo,
     resolvedTheme,
     search,
@@ -128,7 +121,6 @@ export function AppShell(props: AppShellProps) {
     selectionCount,
     settings,
     settingsOpen,
-    summary,
     toast,
     treeRows,
     treeRowHeight,
@@ -161,17 +153,12 @@ export function AppShell(props: AppShellProps) {
         baseCommitNextSkip={baseCommitNextSkip}
         compareCommitNextSkip={compareCommitNextSkip}
         loadingMoreCommits={loadingMoreCommits}
-        mode={mode}
-        renameDetection={renameDetection}
-        summary={summary}
         disabled={!repo}
         isBusy={isBusy}
         onBranchChange={props.onBranchChange}
         onCommitChange={props.onCommitChange}
         onLoadMoreCommits={props.onLoadMoreCommits}
         onRefresh={props.onRefresh}
-        onModeChange={props.onModeChange}
-        onRenameDetectionChange={props.onRenameDetectionChange}
       />
 
       <section className="workspace" ref={workspaceRef}>

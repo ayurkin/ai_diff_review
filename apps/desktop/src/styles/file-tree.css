@@ -200,6 +200,10 @@
   outline-offset: -1px;
 }
 
+.tree-checkbox::after {
+  content: none;
+}
+
 .tree-open-target {
   min-width: 0;
   height: 100%;

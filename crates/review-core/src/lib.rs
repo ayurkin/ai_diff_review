@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -125,7 +126,7 @@ impl GitClient {
                 kind,
             });
         }
-        refs.sort_by(|a, b| a.name.cmp(&b.name));
+        refs.sort_by(compare_refs_by_freshness);
         Ok(refs)
     }
 
@@ -793,6 +794,30 @@ fn status_from_code(code: char) -> FileStatus {
         'C' => FileStatus::Copied,
         'U' => FileStatus::Unmerged,
         _ => FileStatus::Unknown,
+    }
+}
+
+fn compare_refs_by_freshness(left: &RefInfo, right: &RefInfo) -> Ordering {
+    let timestamp_order = right
+        .last_commit_timestamp
+        .unwrap_or(i64::MIN)
+        .cmp(&left.last_commit_timestamp.unwrap_or(i64::MIN));
+    if timestamp_order != Ordering::Equal {
+        return timestamp_order;
+    }
+
+    let kind_order = ref_kind_rank(&left.kind).cmp(&ref_kind_rank(&right.kind));
+    if kind_order != Ordering::Equal {
+        return kind_order;
+    }
+
+    left.name.cmp(&right.name)
+}
+
+fn ref_kind_rank(kind: &RefKind) -> u8 {
+    match kind {
+        RefKind::Local => 0,
+        RefKind::Remote => 1,
     }
 }
 

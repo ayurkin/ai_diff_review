@@ -105,6 +105,7 @@ export function useCompareController({
         setCompareBranch,
         setBaseCommit,
         setCompareCommit,
+        setMode,
         refreshDiff,
       }),
     changeCommit: (side: CompareSide, sha: string) =>

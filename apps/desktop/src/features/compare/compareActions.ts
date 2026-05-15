@@ -168,6 +168,7 @@ export async function changeBranchState({
   setCompareBranch,
   setBaseCommit,
   setCompareCommit,
+  setMode,
   refreshDiff,
 }: {
   repo: RepoSnapshot | null;
@@ -184,6 +185,7 @@ export async function changeBranchState({
   setCompareBranch: Dispatch<SetStateAction<string>>;
   setBaseCommit: Dispatch<SetStateAction<string>>;
   setCompareCommit: Dispatch<SetStateAction<string>>;
+  setMode: Dispatch<SetStateAction<DiffMode>>;
   refreshDiff: RefreshDiff;
 }) {
   if (!repo) {
@@ -193,12 +195,16 @@ export async function changeBranchState({
   const nextCompare = side === "compare" ? branch : compareBranch;
   const nextBaseCommit = side === "base" ? "" : baseCommit;
   const nextCompareCommit = side === "compare" ? "" : compareCommit;
+  const nextMode: DiffMode = nextBaseCommit || nextCompareCommit ? "exact" : "mergeBase";
   if (side === "base") {
     setBaseBranch(branch);
     setBaseCommit("");
   } else {
     setCompareBranch(branch);
     setCompareCommit("");
+  }
+  if (nextMode !== mode) {
+    setMode(nextMode);
   }
   await loadCommitOptionsState({ repoId: repo.repoId, branch, side, setters });
   await refreshDiff(
@@ -208,7 +214,7 @@ export async function changeBranchState({
     nextCompare,
     nextBaseCommit,
     nextCompareCommit,
-    mode,
+    nextMode,
     renameDetection,
   );
 }
@@ -248,7 +254,7 @@ export async function changeCommitState({
   const normalized = sha === "tip" ? "" : sha;
   const nextBaseCommit = side === "base" ? normalized : baseCommit;
   const nextCompareCommit = side === "compare" ? normalized : compareCommit;
-  const nextMode = normalized ? "exact" : mode;
+  const nextMode: DiffMode = nextBaseCommit || nextCompareCommit ? "exact" : "mergeBase";
   if (side === "base") {
     setBaseCommit(normalized);
   } else {

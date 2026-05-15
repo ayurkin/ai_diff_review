@@ -1,16 +1,13 @@
 import { ChevronDown, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { CommitInfo, DiffMode, DiffSummary, RefInfo } from "@/api";
+import type { CommitInfo, RefInfo } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -60,67 +57,6 @@ export function EndpointField({
   );
 }
 
-type OptionsMenuProps = {
-  mode: DiffMode;
-  renameDetection: boolean;
-  summary: DiffSummary | null;
-  disabled: boolean;
-  onModeChange: (value: string) => void;
-  onRenameDetectionChange: (value: boolean) => void;
-};
-
-export function OptionsMenu({
-  mode,
-  renameDetection,
-  summary,
-  disabled,
-  onModeChange,
-  onRenameDetectionChange,
-}: OptionsMenuProps) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" disabled={disabled}>
-          Options
-          <ChevronDown size={14} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="options-menu">
-        <DropdownMenuLabel>Comparison method</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={mode} onValueChange={onModeChange}>
-          <DropdownMenuRadioItem value="mergeBase">
-            <span className="option-item">
-              <span>Source changes relative to Target</span>
-              <span>Best for pull-request style review.</span>
-            </span>
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="exact">
-            <span className="option-item">
-              <span>Direct snapshot comparison</span>
-              <span>Compare selected Target and Source revisions exactly.</span>
-            </span>
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={renameDetection}
-          onCheckedChange={(value) => onRenameDetectionChange(value === true)}
-        >
-          Detect renames
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Resolved revisions</DropdownMenuLabel>
-        <div className="resolved-revisions">
-          <span>Target: {summary ? shortSha(summary.resolved.baseSha) : "n/a"}</span>
-          <span>Source: {summary ? shortSha(summary.resolved.compareSha) : "n/a"}</span>
-          <span>Left: {summary ? shortSha(summary.resolved.leftRev) : "n/a"}</span>
-          <span>Right: {summary ? shortSha(summary.resolved.rightRev) : "n/a"}</span>
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function BranchField({
   value,
   refs,
@@ -134,9 +70,10 @@ function BranchField({
 }) {
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLowerCase();
+  const sortedRefs = useMemo(() => [...refs].sort(compareRefsByFreshness), [refs]);
   const filteredRefs = useMemo(
     () =>
-      refs.filter((ref) => {
+      sortedRefs.filter((ref) => {
         if (!normalizedQuery) {
           return true;
         }
@@ -144,10 +81,8 @@ function BranchField({
           .filter(Boolean)
           .some((field) => field?.toLowerCase().includes(normalizedQuery));
       }),
-    [normalizedQuery, refs],
+    [normalizedQuery, sortedRefs],
   );
-  const localRefs = filteredRefs.filter((ref) => ref.kind === "local");
-  const remoteRefs = filteredRefs.filter((ref) => ref.kind === "remote");
 
   return (
     <DropdownMenu>
@@ -167,8 +102,7 @@ function BranchField({
             onKeyDown={(event) => event.stopPropagation()}
           />
         </div>
-        <BranchGroup label="Local branches" refs={localRefs} value={value} onChange={onChange} />
-        <BranchGroup label="Remote branches" refs={remoteRefs} value={value} onChange={onChange} />
+        <BranchGroup label="Branches" refs={filteredRefs} value={value} onChange={onChange} />
         {filteredRefs.length === 0 ? (
           <div className="dropdown-empty">No branches found</div>
         ) : null}
@@ -327,6 +261,18 @@ function CommitField({
 
 function shortSha(value: string | undefined) {
   return (value || "").slice(0, 10);
+}
+
+function compareRefsByFreshness(left: RefInfo, right: RefInfo) {
+  const leftTimestamp = left.lastCommitTimestamp ?? Number.NEGATIVE_INFINITY;
+  const rightTimestamp = right.lastCommitTimestamp ?? Number.NEGATIVE_INFINITY;
+  if (leftTimestamp !== rightTimestamp) {
+    return rightTimestamp - leftTimestamp;
+  }
+  if (left.kind !== right.kind) {
+    return left.kind === "local" ? -1 : 1;
+  }
+  return left.name.localeCompare(right.name);
 }
 
 function formatCommitDate(value: number | undefined) {

@@ -248,8 +248,10 @@ function FolderTreeRow({
         {row.expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       <Checkbox
+        className="tree-checkbox"
         checked={checked}
         aria-label={`Select ${row.path}`}
+        onClick={(event) => event.stopPropagation()}
         onCheckedChange={(value) => onToggleFolder(row.fileIds, value === true)}
       />
       <button
@@ -309,6 +311,7 @@ function FileTreeRow({
     >
       <span className="tree-disclosure-spacer" />
       <Checkbox
+        className="tree-checkbox"
         checked={checked}
         aria-label={`Select ${row.file.path}`}
         onClick={(event) => onCheckboxClick(event, row.file)}

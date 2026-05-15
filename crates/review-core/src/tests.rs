@@ -135,6 +135,31 @@ fn get_commit_reads_old_commit_outside_loaded_page() {
 }
 
 #[test]
+fn list_refs_orders_newest_commits_first() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "old-work"]);
+    fs::write(repo.path().join("old.txt"), "old\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    commit_with_time(repo.path(), "old branch", 4_102_444_800);
+
+    run(repo.path(), ["checkout", "master"]);
+    run(repo.path(), ["checkout", "-b", "new-work"]);
+    fs::write(repo.path().join("new.txt"), "new\n").unwrap();
+    run(repo.path(), ["add", "."]);
+    commit_with_time(repo.path(), "new branch", 4_102_444_900);
+
+    let refs = repo.client().list_refs().unwrap();
+    let names: Vec<&str> = refs
+        .iter()
+        .map(|reference| reference.name.as_str())
+        .collect();
+
+    assert_eq!(names[0], "new-work");
+    assert_eq!(names[1], "old-work");
+    assert!(refs[0].last_commit_timestamp.unwrap() > refs[1].last_commit_timestamp.unwrap());
+}
+
+#[test]
 fn historical_diff_preview_and_tokens_ignore_worktree_content() {
     let repo = RepoFixture::new();
     let first = run(repo.path(), ["rev-parse", "HEAD"]).trim().to_string();
@@ -822,6 +847,23 @@ fn file_by_path<'a>(summary: &'a DiffSummary, path: &str) -> &'a FileChange {
 
 fn git_show(cwd: &Path, rev: &str, path: &str) -> String {
     run(cwd, ["show".to_string(), format!("{rev}:{path}")])
+}
+
+fn commit_with_time(cwd: &Path, message: &str, timestamp: i64) {
+    let date = format!("@{timestamp} +0000");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .args(["commit", "-m", message])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn run<I, S>(cwd: &Path, args: I) -> String
