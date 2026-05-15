@@ -763,7 +763,41 @@ fn prompt_instructions_keep_user_text_readable() {
 }
 
 #[test]
-fn prompt_build_respects_preview_limit_and_reports_truncation() {
+fn prompt_build_has_no_default_total_prompt_limit() {
+    let repo = RepoFixture::new();
+    run(repo.path(), ["checkout", "-b", "feature"]);
+    let large_content = "0123456789abcdef\n".repeat(28_000);
+    let mut context_paths = Vec::new();
+    for index in 0..12 {
+        let path = format!("context-{index}.txt");
+        fs::write(repo.path().join(&path), &large_content).unwrap();
+        context_paths.push(path);
+    }
+    run(repo.path(), ["add", "."]);
+    run(repo.path(), ["commit", "-m", "large context"]);
+    let client = repo.client();
+    let summary = client
+        .diff_summary(spec("master", "feature", DiffMode::MergeBase))
+        .unwrap();
+
+    let built = client
+        .build_review_prompt_with_template_and_options(
+            &summary.resolved,
+            "Review.",
+            "{{instructions}}\n{{supplementary_files}}\n{{changed_files}}",
+            &[],
+            &context_paths,
+            PromptBuildOptions::default(),
+        )
+        .unwrap();
+
+    assert!(built.prompt.len() > DEFAULT_MAX_PROMPT_BYTES);
+    assert!(!built.truncated);
+    assert!(built.warnings.is_empty());
+}
+
+#[test]
+fn prompt_build_respects_explicit_max_prompt_limit_and_reports_truncation() {
     let repo = RepoFixture::new();
     run(repo.path(), ["checkout", "-b", "feature"]);
     fs::write(repo.path().join("big.txt"), "0123456789\n".repeat(200)).unwrap();
@@ -782,8 +816,7 @@ fn prompt_build_respects_preview_limit_and_reports_truncation() {
             &summary.files,
             &[],
             PromptBuildOptions {
-                preview_limit_bytes: Some(1200),
-                max_prompt_bytes: None,
+                max_prompt_bytes: Some(1200),
                 ..PromptBuildOptions::default()
             },
         )

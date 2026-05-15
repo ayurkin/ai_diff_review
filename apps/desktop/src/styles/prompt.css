@@ -61,29 +61,166 @@
 }
 
 .prompt-tab-content {
+  height: 100%;
+  min-height: 0;
   margin: 0;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 12px 16px 18px;
+  overflow: hidden;
 }
 
-.snippet-select-trigger {
+.snippet-select-trigger,
+.snippet-picker-trigger {
   width: 100%;
+}
+
+.snippet-picker-trigger {
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.snippet-picker-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prompt-editor-section,
 .snippet-manager {
+  min-height: 0;
+  flex: 1;
   display: grid;
   gap: 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-raised);
   padding: 10px;
+  overflow: hidden;
+}
+
+.prompt-editor-section {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.snippet-manager {
+  display: flex;
+  flex-direction: column;
 }
 
 .snippet-editor {
+  min-height: 0;
+  flex: 1;
   display: grid;
   gap: 8px;
+  overflow: hidden;
+}
+
+.snippet-picker-popover {
+  width: var(--radix-popover-trigger-width);
+  max-height: min(320px, var(--radix-popover-content-available-height));
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 10px 26px var(--shadow-color);
+  overflow: hidden;
+  padding: 4px;
+  z-index: 80;
+}
+
+.snippet-picker-list {
+  max-height: calc(min(320px, var(--radix-popover-content-available-height)) - 8px);
+  display: grid;
+  gap: 2px;
+  overflow: auto;
+}
+
+.snippet-picker-row {
+  min-height: 30px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 2px;
+}
+
+.snippet-picker-item {
+  height: 30px;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-strong);
+  cursor: default;
+  font: inherit;
+  padding: 5px 7px;
+  text-align: left;
+}
+
+.snippet-picker-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snippet-picker-item:hover,
+.snippet-picker-edit:hover,
+.snippet-picker-item[data-selected="true"] {
+  background: var(--muted);
+}
+
+.snippet-picker-edit {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.snippet-picker-edit:focus,
+.snippet-picker-edit:focus-visible,
+.snippet-picker-edit:active {
+  box-shadow: none;
+  outline: none;
+}
+
+.snippet-picker-rename {
+  height: 28px;
+  width: 100%;
+}
+
+.snippet-delete-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 8px;
+}
+
+.snippet-delete-confirm span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prompt-editor-toolbar {
@@ -121,7 +258,8 @@
 }
 
 .prompt-composer-sheet [data-slot="input"],
-.prompt-composer-sheet [data-slot="textarea"] {
+.prompt-composer-sheet [data-slot="textarea"],
+.snippet-picker-popover [data-slot="input"] {
   box-shadow: none !important;
   outline: none !important;
   transition: none !important;
@@ -140,7 +278,12 @@
 .prompt-composer-sheet [data-slot="textarea"]:focus,
 .prompt-composer-sheet [data-slot="textarea"]:focus-visible,
 .prompt-composer-sheet [data-slot="textarea"]:focus-within,
-.prompt-composer-sheet [data-slot="textarea"]:active {
+.prompt-composer-sheet [data-slot="textarea"]:active,
+.snippet-picker-popover [data-slot="input"]:hover,
+.snippet-picker-popover [data-slot="input"]:focus,
+.snippet-picker-popover [data-slot="input"]:focus-visible,
+.snippet-picker-popover [data-slot="input"]:focus-within,
+.snippet-picker-popover [data-slot="input"]:active {
   border-color: var(--input) !important;
   box-shadow: none !important;
   outline: none !important;
@@ -178,12 +321,11 @@
   --tw-shadow: 0 0 #0000 !important;
 }
 
-.snippet-body-textarea {
-  min-height: 180px;
-}
-
+.snippet-body-textarea,
 .prompt-editor-textarea {
-  min-height: min(420px, calc(100vh - 300px));
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
   resize: none;
 }
 

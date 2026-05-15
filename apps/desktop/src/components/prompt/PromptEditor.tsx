@@ -61,7 +61,11 @@ export function PromptEditor({
               Insert snippet
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="snippet-menu">
+          <DropdownMenuContent
+            align="start"
+            className="snippet-menu"
+            data-prompt-surface="true"
+          >
             <DropdownMenuLabel>Snippets</DropdownMenuLabel>
             <DropdownMenuGroup>
               {promptSnippets.map((snippet) => (
@@ -122,6 +126,7 @@ export function PromptEditor({
             onError("Prompt draft is limited to 20,000 characters.");
           }
         }}
+        onKeyDown={(event) => event.stopPropagation()}
         onChange={(event) => onPromptChange(event.target.value)}
       />
     </section>

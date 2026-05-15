@@ -6,7 +6,6 @@ import {
 } from "@/api";
 import {
   copyText,
-  COPY_PROMPT_LIMIT_BYTES,
   formatBytes,
 } from "@/lib/appState";
 import {
@@ -45,14 +44,12 @@ export function usePromptActions({
     setBusy(true);
     setError("");
     try {
-      const result = await buildPrompt(promptDraft, {
-        maxPromptBytes: COPY_PROMPT_LIMIT_BYTES,
-      });
+      const result = await buildPrompt(promptDraft);
       if (!result) {
         return;
       }
       if (result.truncated) {
-        setError("Prompt is too large for clipboard. Select fewer files or reduce context.");
+        setError("Prompt was truncated. Select fewer files or reduce context for a full prompt.");
         return;
       }
       await copyText(result.prompt);

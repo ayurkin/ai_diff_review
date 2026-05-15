@@ -62,6 +62,11 @@ export const MAX_INSTRUCTION_CHARS = 20_000;
 export const DEFAULT_PROMPT_TEXT =
   "Review the changes. Pay attention to bugs, logical errors, performance, and code quality.";
 export const DEFAULT_SNIPPET_ID = "review";
+const LEGACY_DEFAULT_PROMPTS = new Set([
+  "Review changes.",
+  "Review changes.]",
+  "Review these changes.",
+]);
 export const MIN_UI_FONT_SIZE = 11;
 export const MAX_UI_FONT_SIZE = 18;
 export const MIN_EDITOR_FONT_SIZE = 11;
@@ -209,7 +214,7 @@ export function normalizeSettings(input?: LegacyDesktopSettings | null): Desktop
         ? input.mouseWheelEditorZoom
         : DEFAULT_SETTINGS.mouseWheelEditorZoom,
     diffLayout: normalizeDiffLayout(input?.diffLayout),
-    changedFilesContent: normalizeChangedFilesContent(),
+    changedFilesContent: normalizeChangedFilesContent(input?.changedFilesContent),
   };
 }
 
@@ -225,8 +230,10 @@ function normalizeDiffLayout(value: unknown): DiffLayout {
     : DEFAULT_SETTINGS.diffLayout;
 }
 
-function normalizeChangedFilesContent(): ChangedFilesContentMode {
-  return DEFAULT_SETTINGS.changedFilesContent;
+function normalizeChangedFilesContent(value: unknown): ChangedFilesContentMode {
+  return value === "patchOnly" || value === "patchAndResult"
+    ? value
+    : DEFAULT_SETTINGS.changedFilesContent;
 }
 
 function normalizeSelectedSnippetId(
@@ -255,7 +262,7 @@ export function normalizeInstruction(value: unknown): string {
   if (typeof value !== "string") {
     return DEFAULT_SETTINGS.lastInstruction;
   }
-  return value.trimEnd().slice(0, MAX_INSTRUCTION_CHARS);
+  return normalizePromptText(value);
 }
 
 export function defaultPromptSnippets(): PromptSnippet[] {
@@ -352,14 +359,13 @@ function normalizePromptSnippets(input: unknown): PromptSnippet[] {
   const entries: unknown[] = input;
   const snippets = entries
     .map((snippet, index) => ({ snippet, index }))
-    .filter((entry): entry is { snippet: Partial<PromptSnippet>; index: number } => {
-      const snippet = entry.snippet as Partial<PromptSnippet> | null | undefined;
-      return Boolean(snippet) && !snippet?.isBuiltIn;
-    })
+    .filter((entry): entry is { snippet: Partial<PromptSnippet>; index: number } =>
+      Boolean(entry.snippet),
+    )
     .map(({ snippet, index }) => ({
       id: snippet.id || stablePatternId(`${snippet.name ?? "snippet"}:${snippet.body ?? ""}`),
       name: typeof snippet.name === "string" ? snippet.name : "Untitled",
-      body: typeof snippet.body === "string" ? snippet.body : DEFAULT_PROMPT_TEXT,
+      body: normalizePromptText(snippet.body),
       createdAt: normalizeSnippetCreatedAt(snippet.createdAt, index + 1),
       isBuiltIn: false,
     }))
@@ -371,6 +377,16 @@ function normalizeSnippetCreatedAt(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.max(0, Math.round(value))
     : fallback;
+}
+
+function normalizePromptText(value: unknown): string {
+  if (typeof value !== "string") {
+    return DEFAULT_PROMPT_TEXT;
+  }
+  const limited = value.slice(0, MAX_INSTRUCTION_CHARS);
+  return LEGACY_DEFAULT_PROMPTS.has(limited.trimEnd())
+    ? DEFAULT_PROMPT_TEXT
+    : limited;
 }
 
 function stringOrUndefined(value: unknown) {

@@ -1,3 +1,5 @@
+import type { MouseEvent } from "react";
+import { useEffect } from "react";
 import type { DesktopSettings } from "@/lib/settings";
 import { PromptComposerFooter } from "@/components/prompt/PromptComposerFooter";
 import { PromptEditor } from "@/components/prompt/PromptEditor";
@@ -56,9 +58,39 @@ export function PromptComposerSheet({
     onCopyPrompt(draft.draftPrompt);
   }
 
+  function suppressNativeContextMenu(event: MouseEvent) {
+    event.preventDefault();
+  }
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    function suppressPromptSurfaceContextMenu(event: globalThis.MouseEvent) {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        return;
+      }
+      if (target.closest('[data-prompt-surface="true"]')) {
+        event.preventDefault();
+      }
+    }
+
+    window.addEventListener("contextmenu", suppressPromptSurfaceContextMenu, true);
+    return () => {
+      window.removeEventListener("contextmenu", suppressPromptSurfaceContextMenu, true);
+    };
+  }, [open]);
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="prompt-composer-sheet">
+      <SheetContent
+        side="right"
+        className="prompt-composer-sheet"
+        data-prompt-surface="true"
+        onContextMenu={suppressNativeContextMenu}
+      >
         <SheetHeader>
           <SheetTitle>Prompt</SheetTitle>
           <SheetDescription>
@@ -95,6 +127,7 @@ export function PromptComposerSheet({
                 selectedSnippet={draft.selectedSnippet}
                 onSelectSnippet={(selectedSnippetId) => draft.updateDraftSettings({ selectedSnippetId })}
                 onAddSnippet={draft.addSnippet}
+                onUpdateSnippet={draft.updateSnippet}
                 onUpdateSelectedSnippet={draft.updateSelectedSnippet}
                 onDeleteSnippet={draft.deleteSnippet}
               />

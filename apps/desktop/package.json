@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "eslint src && tsc --noEmit",
+    "lint:fast": "eslint src --cache --cache-location node_modules/.cache/eslint-desktop",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri"
   },

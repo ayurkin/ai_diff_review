@@ -1,17 +1,16 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { CommitInfo, DiffSummary, FileId, SelectionSnapshot } from "@/api";
 import { fileKey } from "@/api";
+import { DEFAULT_PROMPT_TEXT } from "@/lib/settings";
 
 export type TabKey = "diff" | "project" | "selected";
 export type ToastState = { message: string; kind: "info" | "error" } | null;
 
-export const DEFAULT_PROMPT_DRAFT =
-  "Review the changes. Pay attention to bugs, logical errors, performance, and code quality.";
+export const DEFAULT_PROMPT_DRAFT = DEFAULT_PROMPT_TEXT;
 export const DEFAULT_SIDEBAR_RATIO = 0.36;
 export const MIN_SIDEBAR_WIDTH = 300;
 export const MIN_DETAIL_WIDTH = 320;
 export const SPLIT_HANDLE_WIDTH = 4;
-export const COPY_PROMPT_LIMIT_BYTES = 5 * 1024 * 1024;
 
 export const EMPTY_SELECTION: SelectionSnapshot = {
   selected: [],

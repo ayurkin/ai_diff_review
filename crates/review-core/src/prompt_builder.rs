@@ -61,9 +61,12 @@ impl GitClient {
         let mut files_xml = String::new();
         if !diff_files.is_empty() {
             let patch = self.files_patch(resolved, diff_files)?;
-            if append_limited(
+            if append_prompt_part(
                 &mut files_xml,
-                &format!("\n<diff_patch>\n{}\n</diff_patch>\n", escape_xml_text(&patch)),
+                &format!(
+                    "\n<diff_patch>\n{}\n</diff_patch>\n",
+                    escape_xml_text(&patch)
+                ),
                 limit,
                 "\n<!-- changed files truncated -->\n",
             ) {
@@ -75,7 +78,7 @@ impl GitClient {
         }
 
         for file in diff_files {
-            if files_xml.len() >= limit {
+            if reached_prompt_limit(files_xml.len(), limit) {
                 warnings.push(
                     "Changed files were truncated because the prompt reached its size limit."
                         .to_string(),
@@ -94,7 +97,7 @@ impl GitClient {
                     file.path, MAX_DIFF_CONTENT_BYTES
                 ));
             }
-            if append_limited(
+            if append_prompt_part(
                 &mut files_xml,
                 &format!(
                     "\n<file path=\"{}\" status=\"{}\">\n<content_compare>\n{}\n</content_compare>\n</file>\n",
@@ -131,11 +134,15 @@ impl GitClient {
                 changed_files: files_xml,
             },
         )?;
-        let mut truncated = prompt.len() > limit;
+        let mut truncated = limit.is_some_and(|limit| prompt.len() > limit);
         if truncated {
-            truncate_with_marker(&mut prompt, limit, "\n\n<!-- prompt truncated -->");
+            truncate_with_marker(
+                &mut prompt,
+                limit.expect("limit checked above"),
+                "\n\n<!-- prompt truncated -->",
+            );
         }
-        if truncated {
+        if let Some(limit) = limit.filter(|_| truncated) {
             warnings.push(format!(
                 "Prompt was truncated at {} bytes. Select fewer files or reduce context for a full prompt.",
                 limit
@@ -184,7 +191,7 @@ impl GitClient {
         &self,
         source_rev: &str,
         context_paths: &[String],
-        limit: usize,
+        limit: Option<usize>,
         files_xml_len: usize,
         warnings: &mut Vec<String>,
     ) -> String {
@@ -194,7 +201,7 @@ impl GitClient {
 
         let mut context_xml = String::from("<supplementary_files>\n");
         for path in context_paths {
-            if files_xml_len + context_xml.len() >= limit {
+            if reached_prompt_limit(files_xml_len + context_xml.len(), limit) {
                 warnings.push(
                     "Supplementary files were truncated because the prompt reached its size limit."
                         .to_string(),
@@ -207,14 +214,14 @@ impl GitClient {
                     "{path} content was omitted because it is larger than {MAX_DIFF_CONTENT_BYTES} bytes."
                 ));
             }
-            if append_limited(
+            if append_prompt_part(
                 &mut context_xml,
                 &format!(
                     "<file path=\"{}\">\n<content>\n{}\n</content>\n</file>\n",
                     escape_xml_attr(path),
                     escape_xml_text(&content.unwrap_or_default())
                 ),
-                limit.saturating_sub(files_xml_len),
+                limit.map(|limit| limit.saturating_sub(files_xml_len)),
                 "\n<!-- supplementary files truncated -->\n",
             ) {
                 warnings.push(
@@ -227,6 +234,25 @@ impl GitClient {
         context_xml.push_str("</supplementary_files>");
         context_xml
     }
+}
+
+fn append_prompt_part(
+    target: &mut String,
+    value: &str,
+    limit: Option<usize>,
+    marker: &str,
+) -> bool {
+    match limit {
+        Some(limit) => append_limited(target, value, limit, marker),
+        None => {
+            target.push_str(value);
+            false
+        }
+    }
+}
+
+fn reached_prompt_limit(current_len: usize, limit: Option<usize>) -> bool {
+    limit.is_some_and(|limit| current_len >= limit)
 }
 
 fn directory_structure(diff_files: &[FileChange], context_paths: &[String]) -> String {

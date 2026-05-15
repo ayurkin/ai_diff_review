@@ -29,12 +29,8 @@ pub fn default_prompt_template() -> &'static str {
 </files>"#
 }
 
-pub(crate) fn prompt_limit(options: &PromptBuildOptions) -> usize {
-    options
-        .preview_limit_bytes
-        .or(options.max_prompt_bytes)
-        .unwrap_or(DEFAULT_MAX_PROMPT_BYTES)
-        .max(1024)
+pub(crate) fn prompt_limit(options: &PromptBuildOptions) -> Option<usize> {
+    options.max_prompt_bytes.map(|limit| limit.max(1024))
 }
 
 pub(crate) fn append_limited(target: &mut String, value: &str, limit: usize, marker: &str) -> bool {

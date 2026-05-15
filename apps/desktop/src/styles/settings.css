@@ -36,6 +36,18 @@
 .prompt-composer-scroll {
   min-height: 0;
   flex: 1;
+  overflow: hidden;
+}
+
+.settings-scroll [data-slot="scroll-area-viewport"],
+.prompt-composer-scroll [data-slot="scroll-area-viewport"] {
+  height: 100%;
+}
+
+.prompt-composer-scroll [data-slot="scroll-area-viewport"] > div {
+  height: 100%;
+  min-height: 0;
+  display: block !important;
 }
 
 .settings-content,

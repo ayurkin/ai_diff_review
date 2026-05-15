@@ -105,7 +105,7 @@ export function usePromptComposerDraft({
         {
           id,
           name: "New snippet",
-          body: DEFAULT_PROMPT_TEXT,
+          body: "",
           createdAt,
           isBuiltIn: false,
         },
@@ -138,10 +138,14 @@ export function usePromptComposerDraft({
     if (!selectedSnippet) {
       return;
     }
+    updateSnippet(selectedSnippet.id, patch);
+  }
+
+  function updateSnippet(snippetId: string, patch: Partial<PromptSnippet>) {
     saveSettings({
       ...draftSettings,
       promptSnippets: draftSettings.promptSnippets.map((snippet) =>
-        snippet.id === selectedSnippet.id ? { ...snippet, ...patch } : snippet,
+        snippet.id === snippetId ? { ...snippet, ...patch } : snippet,
       ),
     });
   }
@@ -177,6 +181,7 @@ export function usePromptComposerDraft({
     setDraftSettings,
     updateDraftSettings,
     updatePrompt,
+    updateSnippet,
     updateSelectedSnippet,
   };
 }
