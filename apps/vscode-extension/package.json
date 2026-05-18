@@ -5,15 +5,21 @@
   "version": "0.0.9",
   "publisher": "myname",
   "scripts": {
-    "compile": "tsc -p tsconfig.json",
-    "watch": "tsc -watch -p tsconfig.json",
-    "test": "mocha -r ts-node/register src/**/*.test.ts"
+    "compile": "rm -rf out && tsc -p tsconfig.json --noEmit && esbuild src/extension.ts --bundle --external:vscode --platform=node --format=cjs --target=node18 --outfile=out/extension.js --sourcemap",
+    "watch": "esbuild src/extension.ts --bundle --external:vscode --platform=node --format=cjs --target=node18 --outfile=out/extension.js --sourcemap --watch",
+    "test": "mocha -r ts-node/register src/**/*.test.ts",
+    "package": "npm run compile && mkdir -p ../../output/vsix && vsce package --no-dependencies --allow-missing-repository --out ../../output/vsix/ai-review-helper-${npm_package_version}.vsix"
   },
   "engines": {
     "vscode": "^1.80.0"
   },
   "categories": [
     "Other"
+  ],
+  "files": [
+    "out/**",
+    "README.md",
+    "package.json"
   ],
   "activationEvents": [
     "onView:aiReview.view",
@@ -180,11 +186,11 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^18.19.130",
     "@types/vscode": "^1.80.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.12",
+    "minimatch": "^10.2.5",
     "mocha": "^11.7.5",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
-  },
-  "dependencies": {
-    "minimatch": "^10.2.5"
   }
 }

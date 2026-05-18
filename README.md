@@ -1,6 +1,14 @@
 # AI Review Helper
 
-AI Review Helper is a desktop tool for preparing focused LLM code-review prompts from Git diffs. The current primary app is a Tauri 2 desktop shell backed by shared Rust review logic, with the original VS Code extension kept in `apps/vscode-extension`.
+AI Review Helper prepares focused LLM code-review prompts from Git diffs. It is
+available in two forms:
+
+- a Tauri 2 macOS desktop app in `apps/desktop`;
+- a VS Code extension in `apps/vscode-extension`.
+
+Both clients are kept in one monorepo and share the same project goal: choose a
+Git comparison, select the files that matter, add review instructions, and copy
+a review-ready prompt.
 
 ## What Is This?
 
@@ -14,7 +22,7 @@ The desktop app can:
 - manage changed-file and project-tree ignore patterns;
 - write a prompt draft, insert reusable snippets, and copy it.
 
-## Quick Start For macOS Users
+## Install The macOS Desktop App
 
 For an internal/local install, build the DMG from source:
 
@@ -88,17 +96,81 @@ clean checkout can reproduce dependency resolution and app bundling.
 
 See `docs/distribution.md` for the internal macOS DMG flow, Git requirement, and signing/notarization notes. See `docs/release-checklist.md` for release smoke checks and `docs/architecture.md` for the monorepo layout.
 
+## Install The VS Code Extension
+
+Build the extension package from source:
+
+```bash
+git clone <repo>
+cd ai_diff_review
+npm ci
+npm run vscode:package
+```
+
+Install the generated VSIX:
+
+```bash
+code --install-extension output/vsix/ai-review-helper-0.0.9.vsix
+```
+
+The extension package is bundled with `esbuild`, so the VSIX contains the
+compiled extension entrypoint and does not include `node_modules`.
+
 ## Development Commands
 
 - `./scripts/macos/doctor.sh` - verify local macOS build prerequisites.
 - `./scripts/macos/install-deps.sh` - verify prerequisites and install JS dependencies with `npm ci`.
 - `./scripts/macos/build-dmg.sh` - install dependencies, run checks, and build the local DMG.
-- `npm run compile` - compile the VS Code extension TypeScript output to `apps/vscode-extension/out/`.
+- `npm run compile` - type-check and bundle the VS Code extension to `apps/vscode-extension/out/extension.js`.
+- `npm run vscode:package` - build `output/vsix/ai-review-helper-<version>.vsix`.
 - `npm test` - run the TypeScript/Mocha extension tests.
 - `cargo test` - run Rust core, CLI, and Tauri backend tests.
 - `npm run desktop:frontend:build` - type-check and build the React/Vite desktop frontend.
 - `npm run desktop:build` - build the full Tauri desktop app bundle.
 - `npm run smoke:desktop` - smoke-test desktop packaging by running the full Tauri build.
+
+## Build Details
+
+### Desktop DMG
+
+The recommended desktop build command is:
+
+```bash
+./scripts/macos/build-dmg.sh
+```
+
+That script verifies/install-checks local prerequisites, runs the project checks,
+and then calls the Tauri build. The generated DMG is written to:
+
+```text
+target/release/bundle/dmg/
+```
+
+For faster iteration without producing a DMG:
+
+```bash
+npm run desktop:dev
+```
+
+### VS Code VSIX
+
+The recommended extension build command is:
+
+```bash
+npm run vscode:package
+```
+
+The extension build first runs TypeScript type-checking, then bundles
+`apps/vscode-extension/src/extension.ts` with `esbuild`. The VSIX is written to:
+
+```text
+output/vsix/
+```
+
+This build is intentionally independent from the desktop app. The extension uses
+`--no-dependencies` during `vsce package` because runtime dependencies are
+already bundled into `out/extension.js`; this prevents npm workspace dependency
+layout from leaking desktop or monorepo files into the VSIX.
 
 ## Desktop Workflow
 
@@ -118,7 +190,8 @@ The VS Code extension remains available for the original in-editor flow:
 - `apps/vscode-extension/src/providers/` contains tree/webview providers.
 - `apps/vscode-extension/src/services/` contains Git and prompt logic for the extension.
 
-Manual extension testing still uses VS Code's Extension Development Host.
+Manual extension testing can use VS Code's Extension Development Host, or the
+packaged VSIX from `npm run vscode:package`.
 
 ## Known Limitations
 
