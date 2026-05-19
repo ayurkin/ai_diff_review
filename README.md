@@ -36,8 +36,10 @@ open target/release/bundle/dmg
 Install the generated DMG from:
 
 ```text
-target/release/bundle/dmg/AI Review Helper_0.1.0_<arch>.dmg
+target/release/bundle/dmg/AI-Review-Helper_0.1.0_<arch>.dmg
 ```
+
+The application inside the DMG is still named `AI Review Helper`.
 
 If you download an unsigned DMG built by someone else, macOS may require
 `System Settings -> Privacy & Security -> Open Anyway`. Building locally from
